@@ -1937,6 +1937,11 @@ export class MusicProvider {
       source: 'youtube' as const,
       sourceId: e.videoId,
       urlId: e.videoId,
+<<<<<<< HEAD
+=======
+      // 有 lyricId 前端才会请求 /api/music/lyric（YouTube 歌词按 videoId 取）
+      lyricId: e.videoId,
+>>>>>>> dev
       ytKind: 'music' as const,
     }))
   }
@@ -1983,6 +1988,10 @@ export class MusicProvider {
       source: 'youtube' as const,
       sourceId: e.videoId,
       urlId: e.videoId,
+<<<<<<< HEAD
+=======
+      lyricId: e.videoId,
+>>>>>>> dev
       ytKind: 'video' as const,
     }))
   }
@@ -2193,9 +2202,27 @@ export class MusicProvider {
     }
 
     // YouTube：直链绑定服务端出口 IP，由 /api/music/youtube/stream 代理拉取。
+<<<<<<< HEAD
     // 不写缓存：URL 有时效（expire 参数）且与解析时的 IP 绑定，缓存会跨场景失效。
     if (source === 'youtube') {
       return youtube.resolveAudioStream(urlId, bitrate)
+=======
+    //
+    // 缓存策略：yt-dlp 解析一次约 6.7s（实测稳定），若不缓存，每次切回同一首都要
+    // 重新付这个代价。googlevideo URL 有效期约 6 小时（expire 参数），因此用 30 分钟
+    // TTL 缓存是安全的——远小于有效期，且 URL 由本机解析、只由本机使用，不存在
+    // 「跨 IP 使用他人 URL」的问题。
+    if (source === 'youtube') {
+      const ytCacheKey = 'youtube:' + urlId + ':' + bitrate
+      const ytCached = this.streamUrlCache.get(ytCacheKey)
+      if (ytCached) {
+        logger.info('Stream URL cache hit: youtube/' + urlId)
+        return { url: ytCached }
+      }
+      const ytResult = await youtube.resolveAudioStream(urlId, bitrate)
+      if (ytResult.url) this.streamUrlCache.set(ytCacheKey, ytResult.url)
+      return ytResult
+>>>>>>> dev
     }
     try {
       let meting: MetingInstance
@@ -2805,6 +2832,18 @@ export class MusicProvider {
     // YouTube 无结构化歌词接口（字幕格式与 LRC/TTML 不兼容），留空
     if (source === 'youtube') return empty
 
+    // YouTube：YouTube Music 的歌词接口只给纯文本（无时间轴），
+    // 这里按其曲目时长合成为 LRC，让现有渲染链路（只认 [mm:ss]）可用。
+    if (source === 'youtube') {
+      const meta = this.trackRegistry.get(`youtube:${lyricId}`)
+      const result = await youtube.fetchLyrics(lyricId, meta?.duration ?? 0)
+      if (!result) return empty
+      const payload = { ...empty, lyric: result.lyric }
+      // 合成时间轴依赖曲目时长；时长缺失时不缓存，避免把无时间轴的版本固化
+      if (result.synthesized) this.lyricCache.set(cacheKey, payload)
+      return payload
+    }
+
     // bandcamp：歌词是艺人可选填写，部分内嵌在 tralbum trackinfo 里；尽力提取，缺省为空
     if (source === 'bandcamp') {
       const cachedMeta = this.trackRegistry.get(`bandcamp:${lyricId}`)
@@ -3234,6 +3273,10 @@ export class MusicProvider {
         source: 'youtube' as const,
         sourceId: e.videoId,
         urlId: e.videoId,
+<<<<<<< HEAD
+=======
+        lyricId: e.videoId,
+>>>>>>> dev
         ytKind: 'music' as const,
       }))
       this.registerTracks(tracks)

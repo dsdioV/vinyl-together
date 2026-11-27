@@ -254,6 +254,14 @@ router.get(
  * 直连必然失败。因此服务端解析 + 服务端转发，与 bilibili 模式一致。
  *
  * 不支持 cookies（实测带登录态会触发 SABR/DRM 路径，只剩 storyboard）。
+<<<<<<< HEAD
+=======
+ *
+ * ⚠️ **必须始终带 Range 请求上游**：googlevideo 对「不带 Range 的完整请求」会
+ * 强制限速到约 12 KB/s（实测），而带 Range（bytes=0- / 0-N）时是 14-30 MB/s。
+ * 浏览器首次请求媒体时通常**不带** Range，若原样透传就会被限速拖死
+ * （实测 4MB 音频跑 95 秒只下了 1MB）。因此无 Range 时补 `bytes=0-`。
+>>>>>>> dev
  */
 router.get(
   '/youtube/stream',
@@ -276,7 +284,12 @@ router.get(
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       }
+<<<<<<< HEAD
       if (typeof req.headers.range === 'string') headers.Range = req.headers.range
+=======
+      // 关键：无 Range 时补 bytes=0-，否则 googlevideo 会限速到 ~12KB/s（见上方注释）
+      headers.Range = typeof req.headers.range === 'string' ? req.headers.range : 'bytes=0-'
+>>>>>>> dev
       if (typeof req.headers['if-range'] === 'string') headers['If-Range'] = req.headers['if-range']
 
       try {

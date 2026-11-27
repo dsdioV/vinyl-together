@@ -202,12 +202,64 @@ export async function searchVideos(keyword: string, limit: number): Promise<YouT
  * 展开专辑 / 播放列表，拿到其中的曲目。
  * @param browseId MPREb_...（专辑）或 VLPL...（播放列表）
  */
+<<<<<<< HEAD
+=======
+/**
+ * 从专辑/歌单的 header 里提取「合集级」元数据。
+ *
+ * 背景：专辑页的曲目行不重复显示歌手和封面（这些信息由页面 header 统一呈现），
+ * 所以曲目项的 artists / thumbnail 都是 undefined。若不从 header 继承，
+ * 曲目会退化成「未知艺术家 + 空封面」——这就是专辑展开后播放时信息丢失的原因。
+ */
+function readCollectionHeader(header: unknown): { title: string; artists: string[]; cover: string } {
+  const h = header as
+    | {
+        title?: { text?: string }
+        strapline_text_one?: { text?: string }
+        subtitle?: { text?: string }
+        thumbnail?: { contents?: Array<{ url?: string }> }
+      }
+    | undefined
+
+  const title = typeof h?.title?.text === 'string' ? h.title.text : ''
+
+  // 歌手位置：专辑用 strapline_text_one（形如 "羅大佑, 袁鳳瑛 & 梅艷芳"）；
+  // 部分歌单没有该字段，退回到 subtitle（形如 "Playlist • 罗大佑"）。
+  let artistText = typeof h?.strapline_text_one?.text === 'string' ? h.strapline_text_one.text : ''
+  if (!artistText) {
+    const subtitle = typeof h?.subtitle?.text === 'string' ? h.subtitle.text : ''
+    artistText = subtitle
+      .split('•')
+      .map((s) => s.trim())
+      .filter((s) => s && !/^(Album|Playlist|Single|EP|\d{4}|\d+\s*(songs?|minutes?))$/i.test(s))
+      .join(', ')
+  }
+  const artists = artistText
+    .split(/\s*(?:,|&|、|，|和)\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+  const contents = h?.thumbnail?.contents
+  const cover = Array.isArray(contents) && contents.length > 0 ? (contents[contents.length - 1]?.url ?? '') : ''
+
+  return { title, artists, cover }
+}
+
+/**
+ * 展开专辑 / 播放列表，拿到其中的曲目。
+ *
+ * 关键：曲目行本身通常没有 artists / thumbnail（见 readCollectionHeader 说明），
+ * 因此这里从合集 header 继承歌手与封面作为缺省值。
+ * @param browseId MPREb_...（专辑）或 VLPL...（播放列表）
+ */
+>>>>>>> dev
 export async function resolveCollectionTracks(
   browseId: string,
   kind: 'album' | 'playlist',
 ): Promise<YouTubeEntry[]> {
   const yt = await getInnertube()
   try {
+<<<<<<< HEAD
     if (kind === 'album') {
       const album = await yt.music.getAlbum(browseId)
       const albumName = typeof album.header?.title?.text === 'string' ? album.header.title.text : ''
@@ -230,10 +282,17 @@ export async function resolveCollectionTracks(
 
     const playlist = await yt.music.getPlaylist(browseId)
     return (playlist.contents ?? []).flatMap((t: unknown) => {
+=======
+    const collection = kind === 'album' ? await yt.music.getAlbum(browseId) : await yt.music.getPlaylist(browseId)
+    const head = readCollectionHeader(collection.header)
+
+    return (collection.contents ?? []).flatMap((t: unknown) => {
+>>>>>>> dev
       const item = t as Record<string, unknown>
       const videoId = typeof item.id === 'string' ? item.id : ''
       const title = typeof item.title === 'string' ? item.title : ''
       if (!videoId || !title) return []
+<<<<<<< HEAD
       return [{
         videoId,
         title,
@@ -241,6 +300,20 @@ export async function resolveCollectionTracks(
         album: '',
         duration: toSeconds(item.duration),
         cover: pickThumb(item),
+=======
+
+      const ownArtists = toArtists(item)
+      const hasOwnArtists = !(ownArtists.length === 1 && ownArtists[0] === '未知艺术家')
+      const ownCover = pickThumb(item)
+
+      return [{
+        videoId,
+        title,
+        artists: hasOwnArtists ? ownArtists : head.artists.length > 0 ? head.artists : ownArtists,
+        album: kind === 'album' ? head.title : '',
+        duration: toSeconds(item.duration),
+        cover: ownCover || head.cover,
+>>>>>>> dev
         kind: 'music' as const,
       }]
     })
@@ -275,6 +348,71 @@ export async function fetchVideoInfo(videoId: string): Promise<YouTubeEntry | nu
   }
 }
 
+<<<<<<< HEAD
+=======
+export interface YouTubeLyricResult {
+  /** LRC 格式（带时间轴）；YouTube 只提供纯文本，这里按曲目时长合成为 LRC */
+  lyric: string
+  /** 是否为合成时间轴（true 表示原文本无时间轴，时间戳是按行均分推算的） */
+  synthesized: boolean
+}
+
+/**
+ * 取 YouTube Music 歌词。
+ *
+ * 现实约束：YouTube Music 的歌词接口（InnerTube lyrics browse）只返回**纯文本**，
+ * 没有任何时间轴。而本项目的歌词渲染（LyricDisplay）只认 LRC 的 [mm:ss] 标记。
+ *
+ * 因此这里做「合成 LRC」：把歌词按行均分到曲目时长上。
+ * 效果是歌词能滚动、能高亮，但行时间不是真实的逐句时间（会有偏差）。
+ * 对于没有时间轴的数据，这是唯一能让现有渲染链路工作的方案。
+ *
+ * @param videoId YouTube videoId
+ * @param durationSeconds 曲目时长（秒），用于均分时间轴；0 或缺失时退化为无时间轴
+ */
+export async function fetchLyrics(videoId: string, durationSeconds = 0): Promise<YouTubeLyricResult | null> {
+  try {
+    const yt = await getInnertube()
+    const lyrics = await yt.music.getLyrics(videoId)
+    const text = typeof lyrics?.description?.toString === 'function'
+      ? lyrics.description.toString()
+      : String(lyrics?.description ?? '')
+    if (!text.trim()) return null
+
+    const rawLines = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0)
+    if (rawLines.length === 0) return null
+
+    // 无时长信息：返回纯文本（前端 parseLRC 会解析为空，显示「暂无歌词」）
+    if (!durationSeconds || durationSeconds <= 0) {
+      return { lyric: rawLines.join('\n'), synthesized: false }
+    }
+
+    // 合成时间轴：预留首尾各 2% 作为前奏/尾奏，其余均分
+    const lead = Math.min(3, durationSeconds * 0.02)
+    const tail = Math.min(3, durationSeconds * 0.02)
+    const span = Math.max(1, durationSeconds - lead - tail)
+    const step = span / rawLines.length
+    const lrc = rawLines
+      .map((lineText, i) => {
+        const t = lead + step * i
+        const mm = String(Math.floor(t / 60)).padStart(2, '0')
+        const ss = String(Math.floor(t % 60)).padStart(2, '0')
+        const cs = String(Math.floor((t % 1) * 100)).padStart(2, '0')
+        return `[${mm}:${ss}.${cs}]${lineText}`
+      })
+      .join('\n')
+
+    return { lyric: lrc, synthesized: true }
+  } catch (err) {
+    logger.warn('YouTube fetchLyrics failed', { videoId, error: String(err).slice(0, 200) })
+    return null
+  }
+}
+
+>>>>>>> dev
 export interface YouTubeStreamResult {
   url: string | null
   reason?: 'login_required' | 'vip_or_copyright' | 'upstream_failed' | 'timeout'
@@ -362,4 +500,8 @@ function parseJsonLines(stdout: string): YtDlpFlatInfo[] {
 function normalizeThumb(url: string): string {
   if (!url) return ''
   return url.replace(/\/(maxresdefault|sddefault|hq720)(\.(webp|jpg))?(\?.*)?$/, '/hqdefault.jpg')
+<<<<<<< HEAD
 }
+=======
+}
+>>>>>>> dev

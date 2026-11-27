@@ -1,6 +1,10 @@
 {
   "name": "vinyl-together",
+<<<<<<< HEAD
   "version": "1.13.0",
+=======
+  "version": "1.13.1",
+>>>>>>> dev
   "private": true,
   "description": "Online music listening together platform",
   "scripts": {

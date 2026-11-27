@@ -271,4 +271,78 @@ describe('youtubeService', () => {
       expect(result.reason).toBe('upstream_failed')
     })
   })
+<<<<<<< HEAD
+=======
+
+  describe('resolveCollectionTracks header inheritance', () => {
+    it('inherits artist and cover from album header when tracks lack them', async () => {
+      const { resolveCollectionTracks } = await import('./youtubeService.js')
+      getAlbumMock.mockResolvedValue({
+        header: {
+          title: { text: '之乎者也' },
+          strapline_text_one: { text: '羅大佑, 袁鳳瑛 & 梅艷芳' },
+          thumbnail: { contents: [{ url: 'https://yt3.googleusercontent.com/cover' }] },
+        },
+        contents: [
+          // 专辑页的曲目行不含 artists / thumbnail（真实结构）
+          { id: 'vid00000001', title: '鹿港小鎮', duration: { seconds: 284 } },
+        ],
+      })
+
+      const result = await resolveCollectionTracks('MPREb_x', 'album')
+
+      expect(result[0]?.artists).toEqual(['羅大佑', '袁鳳瑛', '梅艷芳'])
+      expect(result[0]?.cover).toBe('https://yt3.googleusercontent.com/cover')
+      expect(result[0]?.album).toBe('之乎者也')
+    })
+
+    it('prefers the track own artist when present', async () => {
+      const { resolveCollectionTracks } = await import('./youtubeService.js')
+      getPlaylistMock.mockResolvedValue({
+        header: { title: { text: 'PL' }, strapline_text_one: { text: '合集作者' } },
+        contents: [{ id: 'vid1', title: 'song', artists: [{ name: '真实歌手' }] }],
+      })
+
+      const result = await resolveCollectionTracks('VLPLx', 'playlist')
+
+      expect(result[0]?.artists).toEqual(['真实歌手'])
+    })
+  })
+
+  describe('fetchLyrics', () => {
+    it('synthesizes LRC timestamps spread across the track duration', async () => {
+      const { fetchLyrics } = await import('./youtubeService.js')
+      const getLyricsMock = vi.fn().mockResolvedValue({
+        description: { toString: () => '第一行\n第二行\n第三行' },
+      })
+      // 用同一个 Innertube mock，替换 music.getLyrics
+      vi.doMock('youtubei.js', () => ({
+        Innertube: { create: async () => ({ music: { getLyrics: getLyricsMock } }) },
+      }))
+
+      const mod = await import('./youtubeService.js?lyrics')
+      const result = await mod.fetchLyrics('vid12345678', 300)
+
+      expect(result?.synthesized).toBe(true)
+      expect(result?.lyric).toContain('[00:')
+      expect(result?.lyric.split('\n')).toHaveLength(3)
+    })
+
+    it('returns plain text when duration is unknown', async () => {
+      const { fetchLyrics } = await import('./youtubeService.js')
+      const getLyricsMock = vi.fn().mockResolvedValue({
+        description: { toString: () => 'a\nb' },
+      })
+      vi.doMock('youtubei.js', () => ({
+        Innertube: { create: async () => ({ music: { getLyrics: getLyricsMock } }) },
+      }))
+
+      const mod = await import('./youtubeService.js?plain')
+      const result = await mod.fetchLyrics('vid12345678', 0)
+
+      expect(result?.synthesized).toBe(false)
+      expect(result?.lyric).toBe('a\nb')
+    })
+  })
+>>>>>>> dev
 })

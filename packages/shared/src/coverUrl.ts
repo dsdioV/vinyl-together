@@ -6,7 +6,11 @@ const TRACK_COVER_HOSTS: Readonly<Record<MusicSource, ReadonlySet<string>>> = {
   kugou: new Set(['imge.kugou.com', 'imgessl.kugou.com']),
   bilibili: new Set(['i0.hdslb.com', 'i1.hdslb.com', 'i2.hdslb.com']),
   bandcamp: new Set(['f4.bcbits.com']),
+<<<<<<< HEAD
   youtube: new Set(['i.ytimg.com', 'yt3.googleusercontent.com', 'lh3.googleusercontent.com']),
+=======
+  youtube: new Set(['i.ytimg.com', 'yt3.googleusercontent.com', 'yt3.ggpht.com', 'lh3.googleusercontent.com']),
+>>>>>>> dev
 }
 
 const ALL_TRACK_COVER_HOSTS = new Set(Object.values(TRACK_COVER_HOSTS).flatMap((hosts) => Array.from(hosts)))
