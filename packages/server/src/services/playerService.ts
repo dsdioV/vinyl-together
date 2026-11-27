@@ -566,8 +566,54 @@ async function _playTrackInRoom(io: TypedServer, roomId: string, track: Track): 
   broadcastRoomList(io)
 
   logger.info(`Playing: ${resolved.title} in room ${roomId}`, { roomId })
+
+  // 后台预取下一首（不 await、不阻塞、不进 play mutex），见 prefetchNextTrack 注释
+  prefetchNextTrack(roomId)
+
   return true
 }
+
+// ---------------------------------------------------------------------------
+// 预取下一首的音频解析结果（YouTube 专属优化）
+// ---------------------------------------------------------------------------
+
+/**
+ * 预取队尾「下一首」的音频解析结果，让切歌时命中缓存而不是现解析。
+ *
+ * 为什么需要：yt-dlp 解析一次约 6.7s（实测）。用户点「下一首」时若现解析，
+ * 会有明显的「按了没反应」观感。这里在当前曲目**开始播放后**后台解析下一首，
+ * 把结果写进 streamUrlCache，切歌时直接命中。
+ *
+ * 设计约束（三个都不能违反）：
+ * 1. **绝不能阻塞当前播放**：调用方不 await，失败完全静默。
+ * 2. **绝不能进 play mutex**：解析下一首若持有房间播放锁，会把当前房间的
+ *    切歌/投票全部排队，正好制造要解决的问题。这里只调 provider 的解析，
+ *    不碰房间状态、不 emit 任何事件。
+ * 3. **只对 youtube 生效**：其他音源解析是毫秒级（走缓存或轻量接口），
+ *    预取没有收益，反而多打上游请求。
+ */
+function prefetchNextTrack(roomId: string): void {
+  const room = roomRepo.get(roomId)
+  if (!room || !room.currentTrack) return
+
+  const next = queueService.getNextTrack(roomId, room.playMode)
+  if (!next || next.source !== 'youtube' || !next.urlId) return
+  // 已解析过就不重复打（getStreamUrlResult 内部还会再命中一次缓存）
+  if (next.streamUrl) return
+
+  void musicProvider
+    .getStreamUrlResult('youtube', next.urlId, room.audioQuality)
+    .then((result) => {
+      if (result.url) {
+        logger.info(`Prefetched stream URL for next track: ${next.title}`, { roomId })
+      }
+    })
+    .catch((err) => {
+      // 预取失败无所谓：真正切歌时会重新解析并走完整的失败降级路径
+      logger.warn('Prefetch next track failed (non-critical)', { roomId, error: String(err).slice(0, 150) })
+    })
+}
+
 
 export async function resumeTrack(io: TypedServer, roomId: string, _initiatorSocket?: TypedSocket): Promise<void> {
   const room = roomRepo.get(roomId)
