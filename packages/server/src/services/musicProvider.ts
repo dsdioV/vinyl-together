@@ -1937,11 +1937,8 @@ export class MusicProvider {
       source: 'youtube' as const,
       sourceId: e.videoId,
       urlId: e.videoId,
-<<<<<<< HEAD
-=======
       // 有 lyricId 前端才会请求 /api/music/lyric（YouTube 歌词按 videoId 取）
       lyricId: e.videoId,
->>>>>>> dev
       ytKind: 'music' as const,
     }))
   }
@@ -1988,10 +1985,7 @@ export class MusicProvider {
       source: 'youtube' as const,
       sourceId: e.videoId,
       urlId: e.videoId,
-<<<<<<< HEAD
-=======
       lyricId: e.videoId,
->>>>>>> dev
       ytKind: 'video' as const,
     }))
   }
@@ -2202,11 +2196,6 @@ export class MusicProvider {
     }
 
     // YouTube：直链绑定服务端出口 IP，由 /api/music/youtube/stream 代理拉取。
-<<<<<<< HEAD
-    // 不写缓存：URL 有时效（expire 参数）且与解析时的 IP 绑定，缓存会跨场景失效。
-    if (source === 'youtube') {
-      return youtube.resolveAudioStream(urlId, bitrate)
-=======
     //
     // 缓存策略：yt-dlp 解析一次约 6.7s（实测稳定），若不缓存，每次切回同一首都要
     // 重新付这个代价。googlevideo URL 有效期约 6 小时（expire 参数），因此用 30 分钟
@@ -2222,7 +2211,6 @@ export class MusicProvider {
       const ytResult = await youtube.resolveAudioStream(urlId, bitrate)
       if (ytResult.url) this.streamUrlCache.set(ytCacheKey, ytResult.url)
       return ytResult
->>>>>>> dev
     }
     try {
       let meting: MetingInstance
@@ -2829,8 +2817,6 @@ export class MusicProvider {
 
     const empty = { lyric: '', tlyric: '', romalrc: '', yrc: '' as string }
     if (source === 'bilibili') return empty
-    // YouTube 无结构化歌词接口（字幕格式与 LRC/TTML 不兼容），留空
-    if (source === 'youtube') return empty
 
     // YouTube：YouTube Music 的歌词接口只给纯文本（无时间轴），
     // 这里按其曲目时长合成为 LRC，让现有渲染链路（只认 [mm:ss]）可用。
@@ -3273,10 +3259,7 @@ export class MusicProvider {
         source: 'youtube' as const,
         sourceId: e.videoId,
         urlId: e.videoId,
-<<<<<<< HEAD
-=======
         lyricId: e.videoId,
->>>>>>> dev
         ytKind: 'music' as const,
       }))
       this.registerTracks(tracks)

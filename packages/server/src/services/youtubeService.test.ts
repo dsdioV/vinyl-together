@@ -271,8 +271,6 @@ describe('youtubeService', () => {
       expect(result.reason).toBe('upstream_failed')
     })
   })
-<<<<<<< HEAD
-=======
 
   describe('resolveCollectionTracks header inheritance', () => {
     it('inherits artist and cover from album header when tracks lack them', async () => {
@@ -344,5 +342,4 @@ describe('youtubeService', () => {
       expect(result?.lyric).toBe('a\nb')
     })
   })
->>>>>>> dev
 })

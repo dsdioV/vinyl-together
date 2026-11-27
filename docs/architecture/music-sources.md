@@ -356,11 +356,7 @@ Tencent relay returned no usable purl: <songMid> media=<mediaMid> relayedUin=…
 | 搜索（视频） | `yt-dlp` 的 `ytsearch`（YouTube 主站检索索引），质量显著好于 YT Music 的视频检索 |
 | 专辑 / 歌单展开 | `youtubei.js` 的 `music.getAlbum(browseId)` / `getPlaylist(browseId)` 一次性展开并注册进 Track 注册表 |
 | 播放链接 | `yt-dlp -g` 解析 `googlevideo` 音频直链，**必须经服务端代理** `/api/music/youtube/stream`（详见下方 IP 绑定） |
-<<<<<<< HEAD
-| 歌词 | 留空（YouTube 无结构化歌词接口，字幕格式与 LRC/TTML 不兼容） |
-=======
 | 歌词 | `youtubei.js` 的 `music.getLyrics(videoId)` 取 YouTube Music 歌词；**原文本无时间轴**，服务端按曲目时长合成 LRC（见下方「歌词合成」） |
->>>>>>> dev
 | 封面 | `i.ytimg.com` / `yt3.googleusercontent.com`（已加入 `shared/coverUrl.ts` 白名单） |
 
 要点：
@@ -377,8 +373,6 @@ Tencent relay returned no usable purl: <songMid> media=<mediaMid> relayedUin=…
   - **无 cookie**：稳定可用（5/5 成功，Range `206`，完整下载 38.6 MiB/s）。
   - **带 Premium cookie**：只剩 storyboard 缩略图（`sb0`-`sb3`），**音频格式全部消失**——触发了 SABR/DRM 路径。
 - **音质上限约 130kbps**（`140 m4a` 130k / `251 opus` 134k）。YouTube 的 256k（itag `141`/`774`）理论上需要 **YouTube Premium cookies + `web_music` client**（见 [issue #14208](https://github.com/yt-dlp/yt-dlp/issues/14208)），且 `-f bestaudio` 会在 251 与 141 之间优先选 251，必须显式 `-f 141`。本项目**不采用**该路线（与「不带 cookie」的不变量冲突），因此按 130k 设计产品预期。
-<<<<<<< HEAD
-=======
 - **⚠️ 必须始终带 Range 请求上游（否则被限速到 12KB/s）**：`googlevideo` 对**不带 Range 的完整请求**强制限速，实测 `无 Range` 时 20 秒只下 245KB（≈12KB/s），而 `bytes=0-` / `bytes=0-N` 时是 **14–30 MB/s**。浏览器首次请求媒体通常**不带** Range，若原样透传会把 4MB 音频拖到 95 秒。因此代理路由在无 Range 时补 `bytes=0-`（`routes/music.ts` 的 youtube 分支）。**这是切歌慢的第二大原因，勿删**。
 - **解析耗时约 6.7 秒（实测稳定）**：yt-dlp 解析一次要 6.7s（player 接口 + JS 挑战）。代理路由每次拉流都会重新解析，因此对解析结果做了 **30 分钟 TTL 缓存**（`streamUrlCache`，远小于 googlevideo URL 的 6 小时有效期）。首次播放某首仍需 6.7s，重播/换房间命中缓存后接近 0。
 - **流式传输已验证**：代理用 `pipe` 流式转发，**不会等整首下载完**。实测 161MB 长音频读前 64KB 仅 0.16s。因此长音频不卡，也不需要「预下载」。
@@ -409,7 +403,6 @@ YouTube Music 的歌词接口只返回**纯文本**，没有任何时间轴（�
 - 曲目**自带**的 artist / cover 优先级更高，只在缺失时才用 header 兜底
 
 - **封面域名白名单必须含 `yt3.ggpht.com`**：歌单/艺人头图走该域名（专辑曲目走 `yt3.googleusercontent.com`），漏掉会导致该类封面被 `sanitizeTrackCoverUrl` 清空。
->>>>>>> dev
 - **PO Token 与音质无关**：PO Token 解决 403/机器人验证（访问权），256k 是 Premium 权益字段。装了 PO Token provider 也拿不到 141/774；反之 Premium 账号连 GVS PO Token 都免除。两者正交，不要混为一谈。
 - **搜索质量差异（重要）**：YouTube Music 的**视频**检索质量很差——实测搜 `python tutorial for beginners` 返回 "HTML/CSS 教程"、"插入排序可视化"、"Python 歌曲"等无关结果。因此「视频」页签走 `ytsearch`（主站索引），只有音乐检索才走 InnerTube。
 - **服务端出口 IP 必须能访问 YouTube**：部分云厂商 IP 会被判定为机器人，返回 `Sign in to confirm you're not a bot`，此时 `resolveAudioStream` 归类为 `login_required` 并降级（502）。香港服务器实测正常。
@@ -428,10 +421,7 @@ YouTube Music 的歌词接口只返回**纯文本**，没有任何时间轴（�
 | 视频 | `searchYouTubeVideos` → yt-dlp `ytsearch` | `Track[]` | 普通 YouTube 视频，`ytKind: 'video'` |
 
 `Track.ytKind` 区分 `music` / `video`，用于队列与历史的差异化展示。**不要**为此新增独立的 `MusicSource`：底层 InnerTube、videoId、代理路由完全相同，拆源会让整套集成代码写两遍并产生「同一视频归属哪个源」的边界问题。
-<<<<<<< HEAD
-=======
 
->>>>>>> dev
 ## 7. 封面下发：一律同源代理
 
 **所有第三方封面都经 `/api/music/cover-proxy` 同源下发**（客户端 `getTrackCoverUrl` →

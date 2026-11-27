@@ -202,8 +202,6 @@ export async function searchVideos(keyword: string, limit: number): Promise<YouT
  * 展开专辑 / 播放列表，拿到其中的曲目。
  * @param browseId MPREb_...（专辑）或 VLPL...（播放列表）
  */
-<<<<<<< HEAD
-=======
 /**
  * 从专辑/歌单的 header 里提取「合集级」元数据。
  *
@@ -252,55 +250,20 @@ function readCollectionHeader(header: unknown): { title: string; artists: string
  * 因此这里从合集 header 继承歌手与封面作为缺省值。
  * @param browseId MPREb_...（专辑）或 VLPL...（播放列表）
  */
->>>>>>> dev
 export async function resolveCollectionTracks(
   browseId: string,
   kind: 'album' | 'playlist',
 ): Promise<YouTubeEntry[]> {
   const yt = await getInnertube()
   try {
-<<<<<<< HEAD
-    if (kind === 'album') {
-      const album = await yt.music.getAlbum(browseId)
-      const albumName = typeof album.header?.title?.text === 'string' ? album.header.title.text : ''
-      return (album.contents ?? []).flatMap((t: unknown) => {
-        const item = t as Record<string, unknown>
-        const videoId = typeof item.id === 'string' ? item.id : ''
-        const title = typeof item.title === 'string' ? item.title : ''
-        if (!videoId || !title) return []
-        return [{
-          videoId,
-          title,
-          artists: toArtists(item),
-          album: albumName,
-          duration: toSeconds(item.duration),
-          cover: pickThumb(item),
-          kind: 'music' as const,
-        }]
-      })
-    }
-
-    const playlist = await yt.music.getPlaylist(browseId)
-    return (playlist.contents ?? []).flatMap((t: unknown) => {
-=======
     const collection = kind === 'album' ? await yt.music.getAlbum(browseId) : await yt.music.getPlaylist(browseId)
     const head = readCollectionHeader(collection.header)
 
     return (collection.contents ?? []).flatMap((t: unknown) => {
->>>>>>> dev
       const item = t as Record<string, unknown>
       const videoId = typeof item.id === 'string' ? item.id : ''
       const title = typeof item.title === 'string' ? item.title : ''
       if (!videoId || !title) return []
-<<<<<<< HEAD
-      return [{
-        videoId,
-        title,
-        artists: toArtists(item),
-        album: '',
-        duration: toSeconds(item.duration),
-        cover: pickThumb(item),
-=======
 
       const ownArtists = toArtists(item)
       const hasOwnArtists = !(ownArtists.length === 1 && ownArtists[0] === '未知艺术家')
@@ -313,7 +276,6 @@ export async function resolveCollectionTracks(
         album: kind === 'album' ? head.title : '',
         duration: toSeconds(item.duration),
         cover: ownCover || head.cover,
->>>>>>> dev
         kind: 'music' as const,
       }]
     })
@@ -348,8 +310,6 @@ export async function fetchVideoInfo(videoId: string): Promise<YouTubeEntry | nu
   }
 }
 
-<<<<<<< HEAD
-=======
 export interface YouTubeLyricResult {
   /** LRC 格式（带时间轴）；YouTube 只提供纯文本，这里按曲目时长合成为 LRC */
   lyric: string
@@ -412,7 +372,6 @@ export async function fetchLyrics(videoId: string, durationSeconds = 0): Promise
   }
 }
 
->>>>>>> dev
 export interface YouTubeStreamResult {
   url: string | null
   reason?: 'login_required' | 'vip_or_copyright' | 'upstream_failed' | 'timeout'
@@ -500,8 +459,4 @@ function parseJsonLines(stdout: string): YtDlpFlatInfo[] {
 function normalizeThumb(url: string): string {
   if (!url) return ''
   return url.replace(/\/(maxresdefault|sddefault|hq720)(\.(webp|jpg))?(\?.*)?$/, '/hqdefault.jpg')
-<<<<<<< HEAD
 }
-=======
-}
->>>>>>> dev
