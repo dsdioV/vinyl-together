@@ -376,10 +376,6 @@ Tencent relay returned no usable purl: <songMid> media=<mediaMid> relayedUin=…
 - **⚠️ 必须始终带 Range 请求上游（否则被限速到 12KB/s）**：`googlevideo` 对**不带 Range 的完整请求**强制限速，实测 `无 Range` 时 20 秒只下 245KB（≈12KB/s），而 `bytes=0-` / `bytes=0-N` 时是 **14–30 MB/s**。浏览器首次请求媒体通常**不带** Range，若原样透传会把 4MB 音频拖到 95 秒。因此代理路由在无 Range 时补 `bytes=0-`（`routes/music.ts` 的 youtube 分支）。**这是切歌慢的第二大原因，勿删**。
 - **解析耗时约 6.7 秒（实测稳定）**：yt-dlp 解析一次要 6.7s（player 接口 + JS 挑战）。代理路由每次拉流都会重新解析，因此对解析结果做了 **30 分钟 TTL 缓存**（`streamUrlCache`，远小于 googlevideo URL 的 6 小时有效期）。首次播放某首仍需 6.7s，重播/换房间命中缓存后接近 0。
 - **流式传输已验证**：代理用 `pipe` 流式转发，**不会等整首下载完**。实测 161MB 长音频读前 64KB 仅 0.16s。因此长音频不卡，也不需要「预下载」。
-- **预取下一首**：当前曲目开始播放后，后台解析队列里「下一首」的音频直链并写入缓存。
-  三条硬约束（改动时勿破）：**不 await**（绝不阻塞当前播放）、**不进 play mutex**
-  （否则预取自己会把房间切歌排队，正好制造它要解决的问题）、**只对 youtube 生效**
-  （其他源解析是毫秒级）。见 `playerService.prefetchNextTrack()`。
 
 #### 歌词合成（无时间轴 → 合成 LRC）
 
