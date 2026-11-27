@@ -388,7 +388,7 @@ async function _playTrackInRoom(io: TypedServer, roomId: string, track: Track): 
         ) {
           // Prevent repeated fallback attempts for this queue item
           markAutoFallback(roomId, resolved.id, 60_000)
-          const fromSource = onlineSource
+          const fromSource: 'netease' | 'tencent' = onlineSource === 'netease' ? 'netease' : 'tencent'
           const trackTitle = resolved.title
           const toSource = trackFallbackService.getFallbackTargetSource(fromSource)
           if (toSource) {
@@ -516,6 +516,16 @@ async function _playTrackInRoom(io: TypedServer, roomId: string, track: Track): 
       if (onlineSource === 'bandcamp' && resolved.streamUrl) {
         const proxyParams = new URLSearchParams({ id: resolved.streamUrl, bitrate: String(room.audioQuality) })
         resolved.fallbackStreamUrl = `/api/music/bandcamp/stream?${proxyParams.toString()}`
+      }
+      // YouTube：googlevideo 直链绑定解析时的出口 IP，客户端直连必然 403。
+      // 与 bilibili 一样只能走服务端代理，且没有备用通道（代理内部重新解析）。
+      if (onlineSource === 'youtube' && resolved.streamUrl) {
+        const proxyParams = new URLSearchParams({
+          id: resolved.urlId,
+          bitrate: String(room.audioQuality),
+        })
+        resolved.streamUrl = `/api/music/youtube/stream?${proxyParams.toString()}`
+        resolved.fallbackStreamUrl = undefined
       }
     } catch (err) {
       logger.error(`getStreamUrl failed for ${resolved.urlId}`, err, { roomId })

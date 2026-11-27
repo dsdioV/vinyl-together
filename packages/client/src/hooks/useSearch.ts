@@ -7,13 +7,16 @@ const PAGE_SIZE = 20
 
 type SearchResult = Track | Playlist
 
+/** 搜索类型页签；video 目前仅 YouTube 支持（普通 YouTube 视频） */
+export type SearchType = 'song' | 'album' | 'playlist' | 'video'
+
 /**
  * 搜索逻辑 hook — 管理搜索/翻页/abort/竞态保护。
  * 从 SearchDialog 中提取，使 UI 组件只关注渲染。
  */
 export function useSearch(
   source: MusicSource,
-  type: 'song' | 'album' | 'playlist' = 'song',
+  type: SearchType = 'song',
 ) {
   const [results, setResults] = useState<SearchResult[]>([])
   const [loading, setLoading] = useState(false)
@@ -40,7 +43,7 @@ export function useSearch(
       searchKeyword: string,
       searchPage: number,
       signal: AbortSignal,
-      searchType: 'song' | 'album' | 'playlist'
+      searchType: SearchType,
     ): Promise<{ tracks: SearchResult[]; hasMore: boolean }> => {
       const res = await fetch(
         `${SERVER_URL}/api/music/search?source=${searchSource}&keyword=${encodeURIComponent(searchKeyword)}&limit=${PAGE_SIZE}&page=${searchPage}&type=${searchType}`,

@@ -6,6 +6,7 @@ const OFFICIAL_HOSTS: Record<MusicSource, ReadonlySet<string>> = {
   kugou: new Set(['www.kugou.com']),
   bilibili: new Set(['www.bilibili.com']),
   bandcamp: new Set([]),
+  youtube: new Set(['www.youtube.com', 'youtube.com', 'music.youtube.com', 'youtu.be']),
 }
 
 function parseNeteaseUrl(url: URL): string | null {
@@ -54,6 +55,21 @@ function parseBandcampUrl(url: URL): string | null {
   return `https://${url.hostname}${match[0].replace(/\/$/, '')}`
 }
 
+/**
+ * YouTube：支持 watch?v=ID、youtu.be/ID、music.youtube.com/watch?v=ID、
+ * 以及 /shorts/ID、/embed/ID 等常见形态。纯 11 位 videoId 走上面的宽松分支。
+ */
+function parseYouTubeUrl(url: URL): string | null {
+  if (url.hostname === 'youtu.be') {
+    const id = url.pathname.replace(/^\//, '').split('/')[0]
+    return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null
+  }
+  const v = url.searchParams.get('v')
+  if (v && /^[A-Za-z0-9_-]{11}$/.test(v)) return v
+  const pathMatch = url.pathname.match(/^\/(?:shorts|embed|live)\/([A-Za-z0-9_-]{11})(?:[/?#]|$)/)
+  return pathMatch ? pathMatch[1] : null
+}
+
 /** bandcamp 域名按后缀匹配（艺人子域名不固定）。 */
 function isOfficialHost(source: MusicSource, hostname: string): boolean {
   if (source === 'bandcamp') {
@@ -92,5 +108,7 @@ export function parsePlaylistInput(input: string, source: MusicSource): string |
       return parseBilibiliUrl(url)
     case 'bandcamp':
       return parseBandcampUrl(url)
+    case 'youtube':
+      return parseYouTubeUrl(url)
   }
 }

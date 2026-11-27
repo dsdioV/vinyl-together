@@ -12,6 +12,7 @@ const PLATFORM_NAMES: Record<MusicSource, string> = {
   kugou: '酷狗音乐',
   bilibili: '哔哩哔哩',
   bandcamp: 'Bandcamp',
+  youtube: 'YouTube',
 }
 
 /**

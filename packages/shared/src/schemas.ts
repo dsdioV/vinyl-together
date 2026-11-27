@@ -112,11 +112,12 @@ const clientTrackSchema = z
     album: z.string().max(500),
     duration: z.number().finite().nonnegative(),
     cover: z.string().max(2000),
-    source: z.enum(['netease', 'tencent', 'kugou', 'bilibili', 'bandcamp']),
+    source: z.enum(['netease', 'tencent', 'kugou', 'bilibili', 'bandcamp', 'youtube']),
     sourceId: z.string().max(200),
     urlId: z.string().max(200),
     mediaMid: qqMediaMidSchema.optional(),
     bilibiliCid: z.number().int().positive().optional(),
+    ytKind: z.enum(['music', 'video']).optional(),
     lyricId: z.string().max(200).optional(),
     picId: z.string().max(200).optional(),
     vip: z.boolean().optional(),
@@ -241,14 +242,14 @@ export const chatMessageSchema = z.object({
 // REST API – Music routes
 // ---------------------------------------------------------------------------
 
-const musicSourceSchema = z.enum(['netease', 'tencent', 'kugou', 'bilibili', 'bandcamp'])
+const musicSourceSchema = z.enum(['netease', 'tencent', 'kugou', 'bilibili', 'bandcamp', 'youtube'])
 
 export const searchQuerySchema = z.object({
   source: musicSourceSchema,
   keyword: z.string().min(1).max(LIMITS.SEARCH_KEYWORD_MAX_LENGTH),
   limit: z.coerce.number().int().min(1).max(LIMITS.SEARCH_PAGE_SIZE_MAX).default(20),
   page: z.coerce.number().int().min(1).max(LIMITS.SEARCH_PAGE_MAX).default(1),
-  type: z.enum(['song', 'album', 'playlist']).optional().default('song'),
+  type: z.enum(['song', 'album', 'playlist', 'video']).optional().default('song'),
 })
 
 export const urlQuerySchema = z.object({

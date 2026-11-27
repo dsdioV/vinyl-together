@@ -96,6 +96,10 @@ router.get(
     } else if (type === 'playlist') {
       const playlists = await musicProvider.searchPlaylist(source, keyword, pageSize, pageNum)
       res.json({ tracks: playlists, page: pageNum, hasMore: playlists.length >= pageSize })
+    } else if (type === 'video') {
+      // 目前只有 YouTube 有「视频」检索（普通 YouTube 视频，非音乐库）
+      const tracks = source === 'youtube' ? await musicProvider.searchYouTubeVideos(keyword, pageSize) : []
+      res.json({ tracks, page: pageNum, hasMore: tracks.length >= pageSize })
     } else {
       const tracks = await musicProvider.search(source, keyword, pageSize, pageNum)
       res.json({ tracks, page: pageNum, hasMore: tracks.length >= pageSize })
@@ -236,6 +240,73 @@ router.get(
       } catch (err) {
         logger.error('bandcamp stream fetch failed', err, { id: data.id })
         if (!res.headersSent) res.status(502).json({ error: 'bandcamp 音频流获取失败' })
+        else res.end()
+      }
+    },
+  ),
+)
+
+/**
+ * YouTube 音频流代理。
+ *
+ * 必须由服务端代理，不能把直链下发给客户端：googlevideo 的 URL 绑定生成时
+ * 请求方的 IP（实测同一 URL 生成 IP 拉取 206、换 IP 403）。客户端分布在各处，
+ * 直连必然失败。因此服务端解析 + 服务端转发，与 bilibili 模式一致。
+ *
+ * 不支持 cookies（实测带登录态会触发 SABR/DRM 路径，只剩 storyboard）。
+ */
+router.get(
+  '/youtube/stream',
+  validated(
+    z.object({
+      id: z
+        .string()
+        .regex(/^[A-Za-z0-9_-]{11}$/, '无效的 YouTube 视频 ID'),
+      bitrate: z.coerce.number().int().min(1).max(999).default(320),
+    }),
+    'YouTube stream proxy',
+    async (data, req, res) => {
+      const result = await musicProvider.getStreamUrlResult('youtube', data.id, data.bitrate)
+      if (!result.url) {
+        res.status(502).json({ error: result.detail ?? '无法获取 YouTube 播放链接' })
+        return
+      }
+
+      const headers: Record<string, string> = {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      }
+      if (typeof req.headers.range === 'string') headers.Range = req.headers.range
+      if (typeof req.headers['if-range'] === 'string') headers['If-Range'] = req.headers['if-range']
+
+      try {
+        const upstream = await fetch(result.url, { headers, redirect: 'error' })
+        if (!upstream.ok && upstream.status !== 206) {
+          logger.warn(`youtube stream upstream failed: ${upstream.status}`, { id: data.id })
+          res.status(502).json({ error: 'YouTube 音频流获取失败' })
+          return
+        }
+        res.status(upstream.status)
+        for (const name of [
+          'content-type',
+          'content-length',
+          'content-range',
+          'accept-ranges',
+          'cache-control',
+          'etag',
+          'last-modified',
+          'expires',
+        ]) {
+          const value = upstream.headers.get(name)
+          if (value) res.setHeader(name, value)
+        }
+        const body = Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream)
+        body.on('error', () => res.destroy())
+        req.on('close', () => body.destroy())
+        body.pipe(res)
+      } catch (err) {
+        logger.error('youtube stream fetch failed', err, { id: data.id })
+        if (!res.headersSent) res.status(502).json({ error: 'YouTube 音频流获取失败' })
         else res.end()
       }
     },

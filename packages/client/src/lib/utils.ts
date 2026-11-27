@@ -33,6 +33,7 @@ export function toQueueTrackInput(track: Track): QueueTrackInput {
     urlId: track.urlId,
     ...(track.mediaMid ? { mediaMid: track.mediaMid } : {}),
     bilibiliCid: track.bilibiliCid,
+    ytKind: track.ytKind,
     lyricId: track.lyricId,
     picId: track.picId,
     vip: track.vip,
@@ -53,6 +54,9 @@ export const getSourceUrl = (t: Pick<Track, 'source' | 'sourceId' | 'urlId'>): s
     case 'bandcamp':
       // bandcamp 的站外链接是曲目页 URL（urlId），数字 sourceId 无法构造链接
       return /^https:\/\/[A-Za-z0-9-]+\.bandcamp\.com\//.test(t.urlId) ? t.urlId : null
+    case 'youtube':
+      // 普通视频与音乐曲目共用 youtube.com/watch
+      return `https://www.youtube.com/watch?v=${t.sourceId}`
     case 'local':
       return null
     default:

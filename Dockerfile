@@ -22,6 +22,9 @@ FROM node:22-alpine AS production
 RUN corepack enable
 # Local-audio uploads are validated/transcoded at runtime.
 RUN apk add --no-cache ffmpeg
+# YouTube 音源用 yt-dlp 解析音频直链（见 packages/server/src/services/youtubeService.ts）。
+# alpine 官方仓库自带 yt-dlp；不要用 yt-dlp 官方发布页的 glibc 二进制（musl 下无法运行）。
+RUN apk add --no-cache yt-dlp
 WORKDIR /app
 
 # 复制所有 workspace 包的 package.json（pnpm workspace 需要完整结构）

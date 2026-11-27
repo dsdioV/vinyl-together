@@ -80,6 +80,7 @@ export function usePlaylist() {
     kugou: [],
     bilibili: [],
     bandcamp: [],
+    youtube: [],
   })
   const [playlistsLoading, setPlaylistsLoading] = useState<Record<MusicSource, boolean>>({
     netease: false,
@@ -87,6 +88,7 @@ export function usePlaylist() {
     kugou: false,
     bilibili: false,
     bandcamp: false,
+    youtube: false,
   })
 
   // Paginated playlist tracks state

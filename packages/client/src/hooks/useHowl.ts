@@ -29,6 +29,22 @@ const PLAY_START_RETRY_DELAY_MS = 2000
 type LoadTrack = (track: Track, seekTo?: number, autoPlay?: boolean) => void
 
 /**
+ * streamUrl 是**服务端相对代理路径**的音源。
+ *
+ * 这些平台的音频必须经服务端拉流（CDN 校验 Referer / googlevideo 绑定解析 IP），
+ * 客户端拿到的是 /api/music/... 相对路径，必须先解析到 SERVER_URL。
+ *
+ * ⚠️ 新增代理型音源时必须加进来，否则 dev 环境（前后端分离端口）会 404，
+ * 而生产同源只是"碰巧能用"——属于隐性环境差异 bug。
+ */
+const RELATIVE_URL_SOURCES: ReadonlySet<Track['source']> = new Set([
+  'local',
+  'bilibili',
+  'bandcamp',
+  'youtube',
+])
+
+/**
  * Manages a Howl audio instance with two-phase loading strategy:
  * Phase 1: Create Howl with volume=0 (silent)
  * Phase 2: onload → seek to target → delay → fade-in unmute
@@ -155,16 +171,14 @@ export function useHowl(onTrackEnd: () => void) {
       if (!initialUrl) return
 
       const selectedUrl =
-        fallbackAttemptedRef.current &&
-        (track.source === 'local' || track.source === 'bilibili' || track.source === 'bandcamp') &&
-        track.fallbackStreamUrl
+        fallbackAttemptedRef.current && RELATIVE_URL_SOURCES.has(track.source) && track.fallbackStreamUrl
           ? track.fallbackStreamUrl
           : initialUrl
-      // local / bilibili / bandcamp(兜底代理) 的 streamUrl 可能是服务端相对路径，需解析到 SERVER_URL
-      const streamUrl =
-        track.source === 'local' || track.source === 'bilibili' || track.source === 'bandcamp'
-          ? (resolveLocalAudioMediaUrl(selectedUrl) ?? selectedUrl)
-          : selectedUrl
+      // local / bilibili / bandcamp / youtube 的 streamUrl 是服务端相对代理路径，
+      // 需解析到 SERVER_URL（dev 环境 client 5173 / server 3001 分离，不解析会 404）
+      const streamUrl = RELATIVE_URL_SOURCES.has(track.source)
+        ? (resolveLocalAudioMediaUrl(selectedUrl) ?? selectedUrl)
+        : selectedUrl
       // Howler's format array is positional to `src`, not a codec preference
       // list. A single local URL therefore needs its actual generated format;
       // otherwise a WebView without FLAC support would reject even the MP3
@@ -283,11 +297,7 @@ export function useHowl(onTrackEnd: () => void) {
             howl.load()
             return
           }
-          if (
-            (track.source === 'local' || track.source === 'bilibili' || track.source === 'bandcamp') &&
-            track.fallbackStreamUrl &&
-            !fallbackAttemptedRef.current
-          ) {
+          if (RELATIVE_URL_SOURCES.has(track.source) && track.fallbackStreamUrl && !fallbackAttemptedRef.current) {
             fallbackAttemptedRef.current = true
             retryRef.current = false
             console.warn('Local audio primary output failed; trying compatibility fallback:', msg)

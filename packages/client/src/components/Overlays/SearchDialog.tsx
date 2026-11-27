@@ -13,7 +13,7 @@ import { PLATFORM_ACTIVE, PLATFORM_TEXT } from '@/lib/platform'
 import { cn, toQueueTrackInput, trackKey } from '@/lib/utils'
 import { emitInChunks } from '@/lib/batchQueueAdd'
 import { useRoomStore } from '@/stores/roomStore'
-import { useSearch } from '@/hooks/useSearch'
+import { useSearch, type SearchType } from '@/hooks/useSearch'
 import { usePlaylist, parsePlaylistInput } from '@/hooks/usePlaylist'
 import { useAuth } from '@/hooks/useAuth'
 import { usePlatformAutoSwitch } from '@/hooks/usePlatformAutoSwitch'
@@ -41,16 +41,20 @@ const SOURCES: { id: MusicSource; label: string }[] = [
   { id: 'kugou', label: '酷狗' },
   { id: 'bilibili', label: 'Bilibili' },
   { id: 'bandcamp', label: 'Bandcamp' },
+  { id: 'youtube', label: 'YouTube' },
 ]
 
 /** 不支持歌单搜索的平台（无歌单概念） */
 const PLAYLIST_UNSUPPORTED: ReadonlySet<MusicSource> = new Set(['bilibili', 'bandcamp'])
 /** 不支持专辑搜索的平台 */
 const ALBUM_UNSUPPORTED: ReadonlySet<MusicSource> = new Set(['bilibili'])
+/** 支持「视频」页签的平台（目前只有 YouTube） */
+const VIDEO_SUPPORTED: ReadonlySet<MusicSource> = new Set(['youtube'])
 
-function supportsSearchType(id: MusicSource, type: 'song' | 'album' | 'playlist'): boolean {
+function supportsSearchType(id: MusicSource, type: 'song' | 'album' | 'playlist' | 'video'): boolean {
   if (type === 'album') return !ALBUM_UNSUPPORTED.has(id)
   if (type === 'playlist') return !PLAYLIST_UNSUPPORTED.has(id)
+  if (type === 'video') return VIDEO_SUPPORTED.has(id)
   return true
 }
 
@@ -86,7 +90,7 @@ export function SearchDialog({
     }
   }
 
-  const [searchType, setSearchType] = useState<'song' | 'album' | 'playlist'>('song')
+  const [searchType, setSearchType] = useState<SearchType>('song')  // SearchType from useSearch
   const [keyword, setKeyword] = useState('')
   const [addedIds, setAddedIds] = useState<Set<string>>(new Set())
   const [showIdInput, setShowIdInput] = useState(false)
@@ -396,7 +400,7 @@ export function SearchDialog({
               <Tabs
                 value={searchType}
                 onValueChange={(v) => {
-                  setSearchType(v as 'song' | 'album' | 'playlist')
+                  setSearchType(v as SearchType)
                   resetState()
                   setAddedIds(new Set())
                 }}
@@ -415,6 +419,11 @@ export function SearchDialog({
                       歌单
                     </TabsTrigger>
                   )}
+                  {VIDEO_SUPPORTED.has(source) && (
+                    <TabsTrigger value="video" className="flex-1 text-xs sm:text-sm">
+                      视频
+                    </TabsTrigger>
+                  )}
                 </TabsList>
               </Tabs>
 
@@ -428,7 +437,9 @@ export function SearchDialog({
                         : '搜索歌曲、歌手...'
                       : searchType === 'album'
                         ? '搜索专辑...'
-                        : '搜索歌单...'
+                        : searchType === 'video'
+                          ? '搜索视频...'
+                          : '搜索歌单...'
                   }
                   value={keyword}
                   onChange={(e) => setKeyword(e.target.value)}

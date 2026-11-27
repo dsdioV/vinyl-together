@@ -7,6 +7,7 @@ export const PLATFORM_LABELS: Record<MusicSource, string> = {
   kugou: '酷狗音乐',
   bilibili: '哔哩哔哩',
   bandcamp: 'Bandcamp',
+  youtube: 'YouTube',
 }
 
 /** Short platform labels (used in compact UI like tabs) */
@@ -16,6 +17,7 @@ export const PLATFORM_SHORT_LABELS: Record<MusicSource, string> = {
   kugou: '酷狗',
   bilibili: 'Bilibili',
   bandcamp: 'Bandcamp',
+  youtube: 'YouTube',
 }
 
 /** Tab highlight colors per platform */
@@ -25,6 +27,7 @@ export const PLATFORM_COLORS: Record<MusicSource, string> = {
   kugou: 'data-[state=active]:text-blue-500',
   bilibili: 'data-[state=active]:text-[#F45A8D]',
   bandcamp: 'data-[state=active]:text-[#1DA0C3]',
+  youtube: 'data-[state=active]:text-[#FF0033]',
 }
 
 /** Active platform selector styles */
@@ -34,6 +37,7 @@ export const PLATFORM_ACTIVE: Record<MusicSource, string> = {
   kugou: 'bg-blue-500/15',
   bilibili: 'bg-[#F45A8D]/15',
   bandcamp: 'bg-[#1DA0C3]/15',
+  youtube: 'bg-[#FF0033]/15',
 }
 
 /** Active platform text color */
@@ -43,6 +47,7 @@ export const PLATFORM_TEXT: Record<MusicSource, string> = {
   kugou: 'text-blue-500',
   bilibili: 'text-[#F45A8D]',
   bandcamp: 'text-[#1DA0C3]',
+  youtube: 'text-[#FF0033]',
 }
 
 /** VIP level display labels (Netease vipType values) */

@@ -16,6 +16,7 @@ import ncmApi from '@neteasecloudmusicapienhanced/api'
 import * as kugouAuth from './kugouAuthService.js'
 import * as tencentAuth from './tencentAuthService.js'
 import { isKugouShortCode, KugouShortCodeError, resolveKugouShortCode } from './kugouShortCodeService.js'
+import * as youtube from './youtubeService.js'
 import { logger } from '../utils/logger.js'
 import { ensureNeteaseApiReady } from './neteaseApiBootstrap.js'
 
@@ -470,6 +471,7 @@ const SEARCH_PATHS: Record<MusicSource, string> = {
   kugou: 'data.info',
   bilibili: '',
   bandcamp: '',
+  youtube: '',
 }
 
 // Path to song list in raw playlist API response per platform
@@ -479,6 +481,7 @@ const PLAYLIST_PATHS: Record<MusicSource, string> = {
   kugou: 'data.info',
   bilibili: '',
   bandcamp: '',
+  youtube: '',
 }
 
 // ---------------------------------------------------------------------------
@@ -1091,6 +1094,7 @@ export class MusicProvider {
   ): Promise<import('@music-together/shared').Playlist[]> {
     if (!keyword.trim()) return []
     if (source === 'bilibili') return []
+    if (source === 'youtube') return this.searchYouTubeAlbums(keyword, limit)
     if (source === 'bandcamp') return this.searchBandcampAlbums(keyword, limit, page)
 
     try {
@@ -1166,6 +1170,7 @@ export class MusicProvider {
   ): Promise<import('@music-together/shared').Playlist[]> {
     if (!keyword.trim()) return []
     if (source === 'bilibili' || source === 'bandcamp') return []
+    if (source === 'youtube') return this.searchYouTubePlaylists(keyword, limit)
 
     try {
       if (source === 'tencent') {
@@ -1465,6 +1470,19 @@ export class MusicProvider {
         const tracks = await this.searchBilibili(keyword, limit, page)
         this.registerTracks(tracks)
         // 空结果不写索引：瞬时故障/上游空响应不应让该关键词在 TTL 内持续返回空
+        if (tracks.length > 0) {
+          this.searchIndex.set(cacheKey, {
+            source,
+            ids: tracks.map((t) => t.sourceId),
+          })
+        }
+        return tracks
+      }
+
+      // YouTube：音乐检索走 youtubei.js（InnerTube），视频检索走 yt-dlp ytsearch
+      if (source === 'youtube') {
+        const tracks = await this.searchYouTube(keyword, limit)
+        this.registerTracks(tracks)
         if (tracks.length > 0) {
           this.searchIndex.set(cacheKey, {
             source,
@@ -1897,6 +1915,78 @@ export class MusicProvider {
   }
 
   /** bandcamp 单曲搜索：search_filter='t' 直接返回曲目类型结果，再分页切片。 */
+  // -------------------------------------------------------------------------
+  // YouTube
+  // -------------------------------------------------------------------------
+
+  /**
+   * YouTube 单曲搜索（YouTube Music 索引）。
+   *
+   * 与 bilibili 的区别：YouTube 的曲目有正规专辑/歌手/label 元数据，
+   * 因此这里直接映射成完整 Track，不需要再走详情接口补全。
+   */
+  private async searchYouTube(keyword: string, limit = 20): Promise<Track[]> {
+    const entries = await youtube.searchMusic(keyword, limit, 'song')
+    return entries.map((e) => ({
+      id: nanoid(),
+      title: e.title,
+      artist: e.artists,
+      album: e.album,
+      duration: e.duration,
+      cover: e.cover,
+      source: 'youtube' as const,
+      sourceId: e.videoId,
+      urlId: e.videoId,
+      ytKind: 'music' as const,
+    }))
+  }
+
+  /** YouTube 专辑搜索。返回 Playlist 元数据，点进去再展开曲目。 */
+  private async searchYouTubeAlbums(keyword: string, limit = 20): Promise<import('@music-together/shared').Playlist[]> {
+    const entries = await youtube.searchMusic(keyword, limit, 'album')
+    return entries.map((e) => ({
+      id: e.videoId,
+      name: e.title,
+      cover: e.cover,
+      trackCount: 0,
+      source: 'youtube' as const,
+      creator: e.artists.join(', '),
+    }))
+  }
+
+  /** YouTube 播放列表搜索。 */
+  private async searchYouTubePlaylists(keyword: string, limit = 20): Promise<import('@music-together/shared').Playlist[]> {
+    const entries = await youtube.searchMusic(keyword, limit, 'playlist')
+    return entries.map((e) => ({
+      id: e.videoId,
+      name: e.title,
+      cover: e.cover,
+      trackCount: 0,
+      source: 'youtube' as const,
+      creator: e.artists.join(', '),
+    }))
+  }
+
+  /**
+   * YouTube 视频搜索（普通 YouTube 视频，走 yt-dlp 的 ytsearch 主站索引）。
+   * UI 上对应「视频」页签。
+   */
+  async searchYouTubeVideos(keyword: string, limit = 20): Promise<Track[]> {
+    const entries = await youtube.searchVideos(keyword, limit)
+    return entries.map((e) => ({
+      id: nanoid(),
+      title: e.title,
+      artist: e.artists,
+      album: e.album,
+      duration: e.duration,
+      cover: e.cover,
+      source: 'youtube' as const,
+      sourceId: e.videoId,
+      urlId: e.videoId,
+      ytKind: 'video' as const,
+    }))
+  }
+
   private async searchBandcamp(keyword: string, limit = 20, page = 1): Promise<Track[]> {
     try {
       const items = await this.bandcampSearchRaw(keyword, 't')
@@ -2100,6 +2190,12 @@ export class MusicProvider {
 
     if (source === 'bilibili') {
       return this.getBilibiliStreamUrlResult(urlId, bitrate)
+    }
+
+    // YouTube：直链绑定服务端出口 IP，由 /api/music/youtube/stream 代理拉取。
+    // 不写缓存：URL 有时效（expire 参数）且与解析时的 IP 绑定，缓存会跨场景失效。
+    if (source === 'youtube') {
+      return youtube.resolveAudioStream(urlId, bitrate)
     }
     try {
       let meting: MetingInstance
@@ -2706,6 +2802,8 @@ export class MusicProvider {
 
     const empty = { lyric: '', tlyric: '', romalrc: '', yrc: '' as string }
     if (source === 'bilibili') return empty
+    // YouTube 无结构化歌词接口（字幕格式与 LRC/TTML 不兼容），留空
+    if (source === 'youtube') return empty
 
     // bandcamp：歌词是艺人可选填写，部分内嵌在 tralbum trackinfo 里；尽力提取，缺省为空
     if (source === 'bandcamp') {
@@ -3123,6 +3221,27 @@ export class MusicProvider {
     // Netease: use ncmApi.playlist_track_all to bypass Meting's 1000-track limit
     // bilibili 不支持歌单/专辑分页浏览
     if (source === 'bilibili') return { ids: [], total: 0 }
+    // YouTube：专辑用 getAlbum、播放列表用 getPlaylist 一次性展开并注册
+    if (source === 'youtube') {
+      const entries = await youtube.resolveCollectionTracks(playlistId, type === 'album' ? 'album' : 'playlist')
+      const tracks: Track[] = entries.map((e) => ({
+        id: nanoid(),
+        title: e.title,
+        artist: e.artists,
+        album: e.album,
+        duration: e.duration,
+        cover: e.cover,
+        source: 'youtube' as const,
+        sourceId: e.videoId,
+        urlId: e.videoId,
+        ytKind: 'music' as const,
+      }))
+      this.registerTracks(tracks)
+      if (tracks.length === 0) return { ids: [], total: 0 }
+      const ids = tracks.map((t) => t.sourceId)
+      this.playlistIndex.set(cacheKey, { source: 'youtube', ids })
+      return { ids, total: ids.length }
+    }
     // bandcamp 无歌单概念；专辑展开 = 抓专辑页一次注册全部曲目
     if (source === 'bandcamp') {
       if (type === 'album') {
@@ -3800,6 +3919,10 @@ export class MusicProvider {
       case 'bandcamp': {
         // bandcamp 单曲由 tralbumToTracks / searchBandcamp 专用映射，不走 rawToTrack
         throw new Error('bandcamp tracks must be mapped by dedicated helpers')
+      }
+      case 'youtube': {
+        // YouTube 单曲由 searchYouTube / fetchYouTubeTrackById 专用映射，不走 rawToTrack
+        throw new Error('youtube tracks must be mapped by dedicated helpers')
       }
       default: {
         // Exhaustive check — if a new MusicSource is added, TypeScript will error here

@@ -347,6 +347,50 @@ Tencent relay returned no usable purl: <songMid> media=<mediaMid> relayedUin=…
 - bandcamp 不参与 netease ↔ tencent 自动换源（`RoomAutoFallbackEvent` Exclude），不支持歌单搜索（前端隐藏歌单页签）。
 - 搜索结果**不含时长**（列表显示 `--:--`），专辑详情展开后有真实时长；播放开始后进度条以 howl 实测时长为准。
 
+
+### YouTube（youtube）
+
+| 能力 | 实现 |
+| --- | --- |
+| 搜索（音乐） | `youtubei.js`（InnerTube 客户端）→ `music.youtube.com` 索引，拿到正规专辑/歌手/时长/封面 |
+| 搜索（视频） | `yt-dlp` 的 `ytsearch`（YouTube 主站检索索引），质量显著好于 YT Music 的视频检索 |
+| 专辑 / 歌单展开 | `youtubei.js` 的 `music.getAlbum(browseId)` / `getPlaylist(browseId)` 一次性展开并注册进 Track 注册表 |
+| 播放链接 | `yt-dlp -g` 解析 `googlevideo` 音频直链，**必须经服务端代理** `/api/music/youtube/stream`（详见下方 IP 绑定） |
+| 歌词 | 留空（YouTube 无结构化歌词接口，字幕格式与 LRC/TTML 不兼容） |
+| 封面 | `i.ytimg.com` / `yt3.googleusercontent.com`（已加入 `shared/coverUrl.ts` 白名单） |
+
+要点：
+
+- **架构选择：搜索用 `youtubei.js`、播放用 `yt-dlp`**。这不是随意混搭：
+  - yt-dlp 对 `music.youtube.com` 的 `--flat-playlist` 只返回 browseId 不带标题；非 flat 模式要逐条走 player 请求（实测 3 条 15 秒），不可用。
+  - `youtubei.js` 直接解析 InnerTube 结构化 JSON，实测 **343ms** 拿到完整元数据。
+  - 播放链接解析是 yt-dlp 的强项（专职跟进 nsig / PO Token / SABR 变化），JS 库跟不上。
+- **⚠️ IP 绑定（最关键的不变量）**：`googlevideo` 的 URL 带 `ip=` 参数，**绑定生成该 URL 时的请求方 IP**。实测：
+  - 本机（AWS 东京）解析的 URL → 本机拉取 `206`；同一 URL → 香港服务器拉取 **`403`**。
+  - 因此**绝对不能把直链下发给客户端**（各客户端 IP 不同，必然 403）。必须服务端解析 + 服务端转发，与 bilibili 代理模式一致。
+  - 实现见 `playerService.ts` 的 `onlineSource === 'youtube'` 分支：把绝对 URL 改写为相对代理路径。
+- **⚠️ 不要携带账号 cookie**。实测香港服务器：
+  - **无 cookie**：稳定可用（5/5 成功，Range `206`，完整下载 38.6 MiB/s）。
+  - **带 Premium cookie**：只剩 storyboard 缩略图（`sb0`-`sb3`），**音频格式全部消失**——触发了 SABR/DRM 路径。
+- **音质上限约 130kbps**（`140 m4a` 130k / `251 opus` 134k）。YouTube 的 256k（itag `141`/`774`）理论上需要 **YouTube Premium cookies + `web_music` client**（见 [issue #14208](https://github.com/yt-dlp/yt-dlp/issues/14208)），且 `-f bestaudio` 会在 251 与 141 之间优先选 251，必须显式 `-f 141`。本项目**不采用**该路线（与「不带 cookie」的不变量冲突），因此按 130k 设计产品预期。
+- **PO Token 与音质无关**：PO Token 解决 403/机器人验证（访问权），256k 是 Premium 权益字段。装了 PO Token provider 也拿不到 141/774；反之 Premium 账号连 GVS PO Token 都免除。两者正交，不要混为一谈。
+- **搜索质量差异（重要）**：YouTube Music 的**视频**检索质量很差——实测搜 `python tutorial for beginners` 返回 "HTML/CSS 教程"、"插入排序可视化"、"Python 歌曲"等无关结果。因此「视频」页签走 `ytsearch`（主站索引），只有音乐检索才走 InnerTube。
+- **服务端出口 IP 必须能访问 YouTube**：部分云厂商 IP 会被判定为机器人，返回 `Sign in to confirm you're not a bot`，此时 `resolveAudioStream` 归类为 `login_required` 并降级（502）。香港服务器实测正常。
+- **Docker**：生产镜像基于 `node:22-alpine`（musl），必须用 **alpine 官方仓库的 `yt-dlp`**（实测 2026.10.21 可正常解析）；不能用 yt-dlp 官方发布页的 glibc 静态二进制（musl 下 `not found`）。见 `Dockerfile`。
+- 该音源**不参与** netease ↔ tencent 自动换源，也不支持扫码/Cookie 登录（`AUTH_PROVIDERS` 的 Exclude 已包含 `youtube`）。
+
+#### UI 语义：四个页签的差异
+
+`source=youtube` 在搜索对话框里有**四个**页签（其它平台最多三个）：
+
+| 页签 | 后端分支 | 返回类型 | 说明 |
+| --- | --- | --- | --- |
+| 单曲 | `searchYouTube` → InnerTube song | `Track[]` | 直接可播放 |
+| 专辑 | `searchYouTubeAlbums` → InnerTube album | `Playlist[]` | 点进去经 `fetchFullPlaylist` 展开 |
+| 歌单 | `searchYouTubePlaylists` → InnerTube playlist | `Playlist[]` | 同上 |
+| 视频 | `searchYouTubeVideos` → yt-dlp `ytsearch` | `Track[]` | 普通 YouTube 视频，`ytKind: 'video'` |
+
+`Track.ytKind` 区分 `music` / `video`，用于队列与历史的差异化展示。**不要**为此新增独立的 `MusicSource`：底层 InnerTube、videoId、代理路由完全相同，拆源会让整套集成代码写两遍并产生「同一视频归属哪个源」的边界问题。
 ## 7. 封面下发：一律同源代理
 
 **所有第三方封面都经 `/api/music/cover-proxy` 同源下发**（客户端 `getTrackCoverUrl` →

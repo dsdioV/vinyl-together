@@ -23,6 +23,7 @@
     "qrcode": "^1.5.4",
     "rate-limiter-flexible": "^9.1.1",
     "socket.io": "^4.8.3",
+    "youtubei.js": "^18.3.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {

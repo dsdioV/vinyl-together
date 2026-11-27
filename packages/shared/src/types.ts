@@ -25,7 +25,7 @@ export const ERROR_CODE = {
 
 export type ErrorCode = (typeof ERROR_CODE)[keyof typeof ERROR_CODE]
 
-export type MusicSource = 'netease' | 'tencent' | 'kugou' | 'bilibili' | 'bandcamp'
+export type MusicSource = 'netease' | 'tencent' | 'kugou' | 'bilibili' | 'bandcamp' | 'youtube'
 
 /** Track origin. MusicSource intentionally remains limited to online platforms. */
 export type TrackSource = MusicSource | 'local'
@@ -38,8 +38,8 @@ export interface RoomAutoFallbackEvent {
   /** Correlates trying/success/failed toasts */
   attemptId: string
   status: AutoFallbackStatus
-  fromSource: Exclude<MusicSource, 'kugou' | 'bilibili' | 'bandcamp'>
-  toSource: Exclude<MusicSource, 'kugou' | 'bilibili' | 'bandcamp'>
+  fromSource: Exclude<MusicSource, 'kugou' | 'bilibili' | 'bandcamp' | 'youtube'>
+  toSource: Exclude<MusicSource, 'kugou' | 'bilibili' | 'bandcamp' | 'youtube'>
   trackTitle: string
   reasonType?: AutoFallbackReasonType
   /** Safe, short detail suitable for UI (no URLs/cookies/stack traces). */
@@ -76,6 +76,8 @@ export interface Track {
   fallbackStreamUrl?: string
   /** Expiry shared by server-generated local-audio media URLs. */
   localAudioAccessExpiresAt?: number
+  /** YouTube 条目类型：music = YouTube Music 曲目（有正规专辑/歌手元数据），video = 普通视频 */
+  ytKind?: 'music' | 'video'
   /** 是否为 VIP / 付费歌曲（可能无法播放或仅试听） */
   vip?: boolean
   /** 点歌人昵称（服务端在加入队列时注入） */
