@@ -77,15 +77,41 @@ export interface YouTubeEntry {
   kind: 'music' | 'video'
 }
 
-/** InnerTube 的 thumbnail 结构 → 可直接取用的 URL。 */
+/**
+ * 把 YouTube 缩略图 URL 的尺寸参数改写成指定尺寸。
+ *
+ * InnerTube 返回的尺寸档位很小（歌曲列表只有 120/60，专辑 header 最大 544），
+ * 但 YouTube 的图片 CDN（googleusercontent / ggpht）**接受任意 =wN-hN 参数**并实时缩放
+ * （实测 w1440-h1440 仍返回 200、267KB）。所以直接改参数就能拿到高清图。
+ */
+function upscaleThumb(url: string, size = 1080): string {
+  if (!url) return ''
+  // 形如 ...=w120-h120-l90-rj 或 ...=s192；只替换最后一组尺寸参数
+  return url.replace(/=(?:w\d+-h\d+|s\d+)([^/?#]*)$/, `=w${size}-h${size}$1`)
+}
+
+/**
+ * InnerTube 的 thumbnail 结构 → 可直接取用的 URL。
+ *
+ * ⚠️ 必须取**最大**尺寸：`contents` 是「大到小」排列，之前取 `[length-1]` 拿到的是
+ * 60×60 的最小图，导致列表中专辑封面糊成马赛克（生产已复现）。
+ * 取到最大档后再 upscale 到高清尺寸。
+ */
 function pickThumb(item: unknown): string {
-  const t = item as { thumbnail?: { contents?: Array<{ url?: string }>; url?: string } } | null
+  const t = item as {
+    thumbnail?: { contents?: Array<{ url?: string; width?: number; height?: number }>; url?: string }
+  } | null
   const list = t?.thumbnail?.contents
   if (Array.isArray(list) && list.length > 0) {
-    const last = list[list.length - 1]
-    if (last?.url) return last.url
+    // 按 width 取最大（缺 width 时退回第一项——列表本来就是从大到小）
+    let best = list[0]
+    for (const cand of list) {
+      if ((cand?.width ?? 0) > (best?.width ?? 0)) best = cand
+    }
+    const url = best?.url
+    if (url) return upscaleThumb(url)
   }
-  return t?.thumbnail?.url ?? ''
+  return upscaleThumb(t?.thumbnail?.url ?? '')
 }
 
 function toSeconds(text: unknown): number {
@@ -199,10 +225,6 @@ export async function searchVideos(keyword: string, limit: number): Promise<YouT
 }
 
 /**
- * 展开专辑 / 播放列表，拿到其中的曲目。
- * @param browseId MPREb_...（专辑）或 VLPL...（播放列表）
- */
-/**
  * 从专辑/歌单的 header 里提取「合集级」元数据。
  *
  * 背景：专辑页的曲目行不重复显示歌手和封面（这些信息由页面 header 统一呈现），
@@ -215,7 +237,7 @@ function readCollectionHeader(header: unknown): { title: string; artists: string
         title?: { text?: string }
         strapline_text_one?: { text?: string }
         subtitle?: { text?: string }
-        thumbnail?: { contents?: Array<{ url?: string }> }
+        thumbnail?: { contents?: Array<{ url?: string; width?: number }> }
       }
     | undefined
 
@@ -238,7 +260,15 @@ function readCollectionHeader(header: unknown): { title: string; artists: string
     .filter(Boolean)
 
   const contents = h?.thumbnail?.contents
-  const cover = Array.isArray(contents) && contents.length > 0 ? (contents[contents.length - 1]?.url ?? '') : ''
+  // 与 pickThumb 一致：header 的 contents 也是「大到小」，必须取最大再 upscale
+  let best: { url?: string; width?: number } | undefined
+  if (Array.isArray(contents)) {
+    best = contents[0]
+    for (const cand of contents) {
+      if ((cand?.width ?? 0) > (best?.width ?? 0)) best = cand
+    }
+  }
+  const cover = upscaleThumb(best?.url ?? '')
 
   return { title, artists, cover }
 }

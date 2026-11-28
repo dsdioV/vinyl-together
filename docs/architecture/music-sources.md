@@ -376,19 +376,31 @@ Tencent relay returned no usable purl: <songMid> media=<mediaMid> relayedUin=…
 - **⚠️ 必须始终带 Range 请求上游（否则被限速到 12KB/s）**：`googlevideo` 对**不带 Range 的完整请求**强制限速，实测 `无 Range` 时 20 秒只下 245KB（≈12KB/s），而 `bytes=0-` / `bytes=0-N` 时是 **14–30 MB/s**。浏览器首次请求媒体通常**不带** Range，若原样透传会把 4MB 音频拖到 95 秒。因此代理路由在无 Range 时补 `bytes=0-`（`routes/music.ts` 的 youtube 分支）。**这是切歌慢的第二大原因，勿删**。
 - **解析耗时约 6.7 秒（实测稳定）**：yt-dlp 解析一次要 6.7s（player 接口 + JS 挑战）。代理路由每次拉流都会重新解析，因此对解析结果做了 **30 分钟 TTL 缓存**（`streamUrlCache`，远小于 googlevideo URL 的 6 小时有效期）。首次播放某首仍需 6.7s，重播/换房间命中缓存后接近 0。
 - **流式传输已验证**：代理用 `pipe` 流式转发，**不会等整首下载完**。实测 161MB 长音频读前 64KB 仅 0.16s。因此长音频不卡，也不需要「预下载」。
+- **预取下一首**：当前曲目开始播放后，后台解析「下一首」的音频直链并写入缓存。
+  **⚠️ 不能用 `queueService.getNextTrack()`**：房间默认开启 like 模式（`songLikes` +
+  `autoRemovePlayed`），该函数会走 `getNextTrackByLikes()` 返回「点赞最高的一首」而不是
+  当前曲目的下一首——生产实测预取到了当前曲目自己（`Playing: 童年 → Prefetched: 童年`），
+  预取完全失效、切歌仍要现解析。正确做法见 `playerService.pickUpcomingTrack()`：
+  先在「模拟移除当前曲目」的队列视图上复刻真实选曲逻辑，再取结果。
+  三条硬约束：**不 await**（绝不阻塞播放）、**不进 play mutex**（否则预取自己会把切歌排队）、
+  **只对 youtube 生效**（其他源解析是毫秒级）。
 
-#### 歌词合成（无时间轴 → 合成 LRC）
+#### 歌词：刻意不提供
 
-YouTube Music 的歌词接口只返回**纯文本**，没有任何时间轴（不同于网易云的 YRC / 酷狗的 KRC / TTML）。
-而本项目客户端 `LyricDisplay` 的 `parseLRC` **只认 `[mm:ss.xx]` 格式**，纯文本会被解析成空数组 → 显示「暂无歌词」。
+YouTube Music 的歌词接口（InnerTube lyrics，源为 Musixmatch）**只返回纯文本，没有任何时间轴**
+（不同于网易云的 YRC / 酷狗的 KRC / TTML）。而本项目客户端用 AMLL `LyricPlayer` 渲染，
+**按时间轴驱动高亮与滚动**，`parseLRC` 只认 `[mm:ss.xx]` 格式。
 
-因此服务端 `youtubeService.fetchLyrics()` 做**合成时间轴**：
+**曾试过「合成时间轴」：按曲目时长把歌词行均分。生产实测失败——歌曲前奏长度差异极大**
+（有的 3 秒、有的 20 秒），合成出来的时间轴必然与真实演唱错位，实测**提前两整句**，
+用户会跟着唱错拍。
 
-- 取歌词文本，按行数把 `[曲目时长 - 首尾各 2%（最多 3s）]` **均分**到每一行
-- 输出标准 LRC，前端现有链路（第 4 级 LRC 兜底）可直接消费
-- `synthesized: true` 表示时间轴是推算的；**时长缺失时不合成、也不写缓存**（避免固化错误版本）
+**结论：错位的歌词比没有歌词更糟。** 因此 `getLyric` 对 youtube 直接返回空，UI 显示「暂无歌词」。
+`youtubeService.fetchLyrics()` 的实现保留但**未接入**（留作将来接真实时间轴歌词源的入口，
+如 Musixmatch timed lyrics）。
 
-**局限（已知且刻意接受）**：行时间不是真实的逐句时间，歌词高亮会和实际演唱有偏差（歌曲越长、行数越少，偏差越大）。这是无时间轴数据下唯一能让现有渲染链路工作的方案；若将来拿到带时间轴的数据源，应优先使用真实时间轴。
+> 若将来要启用：把 `fetchLyrics` 的合成逻辑替换为真实时间轴数据，再在 `musicProvider.getLyric`
+> 的 youtube 分支里接回去。**不要**重新启用均分合成。
 
 #### 专辑 / 歌单展开时的元数据继承
 
@@ -402,6 +414,11 @@ YouTube Music 的歌词接口只返回**纯文本**，没有任何时间轴（�
 - 封面：`header.thumbnail.contents` 的最后一个（最大尺寸）
 - 曲目**自带**的 artist / cover 优先级更高，只在缺失时才用 header 兜底
 
+- **封面必须取最大尺寸并 upscale**：InnerTube 返回的 `thumbnail.contents` 是「大到小」排列
+  （歌曲列表常为 120/60，专辑 header 最大 544）。早期实现取 `[length-1]` 拿到 60×60 最小图，
+  导致封面糊成马赛克（生产已复现）。正确做法：按 `width` 取最大，再把 URL 的尺寸参数改写成
+  `=w1080-h1080` —— YouTube 图片 CDN **接受任意尺寸参数并实时缩放**（实测 w1440 仍返回 200）。
+  实现见 `youtubeService.pickThumb()` / `upscaleThumb()`。
 - **封面域名白名单必须含 `yt3.ggpht.com`**：歌单/艺人头图走该域名（专辑曲目走 `yt3.googleusercontent.com`），漏掉会导致该类封面被 `sanitizeTrackCoverUrl` 清空。
 - **PO Token 与音质无关**：PO Token 解决 403/机器人验证（访问权），256k 是 Premium 权益字段。装了 PO Token provider 也拿不到 141/774；反之 Premium 账号连 GVS PO Token 都免除。两者正交，不要混为一谈。
 - **搜索质量差异（重要）**：YouTube Music 的**视频**检索质量很差——实测搜 `python tutorial for beginners` 返回 "HTML/CSS 教程"、"插入排序可视化"、"Python 歌曲"等无关结果。因此「视频」页签走 `ytsearch`（主站索引），只有音乐检索才走 InnerTube。

@@ -2818,17 +2818,17 @@ export class MusicProvider {
     const empty = { lyric: '', tlyric: '', romalrc: '', yrc: '' as string }
     if (source === 'bilibili') return empty
 
-    // YouTube：YouTube Music 的歌词接口只给纯文本（无时间轴），
-    // 这里按其曲目时长合成为 LRC，让现有渲染链路（只认 [mm:ss]）可用。
-    if (source === 'youtube') {
-      const meta = this.trackRegistry.get(`youtube:${lyricId}`)
-      const result = await youtube.fetchLyrics(lyricId, meta?.duration ?? 0)
-      if (!result) return empty
-      const payload = { ...empty, lyric: result.lyric }
-      // 合成时间轴依赖曲目时长；时长缺失时不缓存，避免把无时间轴的版本固化
-      if (result.synthesized) this.lyricCache.set(cacheKey, payload)
-      return payload
-    }
+    // YouTube：**刻意不提供歌词**。
+    //
+    // YouTube Music 的歌词接口只返回纯文本，没有任何时间轴；而本项目的渲染链路
+    // （AMLL LyricPlayer）按时间轴驱动高亮与滚动。曾试过「按曲目时长把歌词行均分
+    // 成 LRC」，但歌曲前奏长度差异极大（有的 3 秒、有的 20 秒），合成时间轴必然
+    // 与实际演唱错位——实测会提前两整句，用户会跟着错拍。
+    //
+    // 结论：**错位的歌词比没有歌词更糟**，因此这里直接返回空，UI 显示「暂无歌词」。
+    // 若将来接入带真实时间轴的歌词源（如 Musixmatch timed lyrics），再把
+    // youtube.fetchLyrics() 的合成路径替换为真实时间轴即可。
+    if (source === 'youtube') return empty
 
     // bandcamp：歌词是艺人可选填写，部分内嵌在 tralbum trackinfo 里；尽力提取，缺省为空
     if (source === 'bandcamp') {

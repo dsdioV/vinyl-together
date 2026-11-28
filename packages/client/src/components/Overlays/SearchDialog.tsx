@@ -533,7 +533,10 @@ export function SearchDialog({
                             <div className="min-w-0 flex-1">
                               <p className="truncate text-sm font-medium">{album.name}</p>
                               <p className="text-muted-foreground truncate text-xs">
-                                {album.trackCount} 首{album.creator ? ` · ${album.creator}` : ''}
+                                {/* 曲目数为 0 视为「未知」（YouTube 搜索接口不返回曲目数），不显示 0 首 */}
+                  {album.trackCount > 0 ? `${album.trackCount} 首` : ''}
+                  {album.trackCount > 0 && album.creator ? ' · ' : ''}
+                  {album.creator ?? ''}
                               </p>
                             </div>
                           </button>

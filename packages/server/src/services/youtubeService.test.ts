@@ -307,6 +307,57 @@ describe('youtubeService', () => {
     })
   })
 
+  describe('thumbnail 选择（封面清晰度）', () => {
+    it('picks the LARGEST thumbnail and upscales it, not the smallest', async () => {
+      const { searchMusic } = await import('./youtubeService.js')
+      musicSearchMock.mockResolvedValue({
+        songs: {
+          contents: [
+            {
+              id: 'vid00000001',
+              title: 'x',
+              artists: [{ name: 'a' }],
+              // InnerTube 的 contents 是「大到小」排列；旧实现取最后一项=60x60，导致封面糊
+              thumbnail: {
+                contents: [
+                  { url: 'https://yt3.googleusercontent.com/abc=w544-h544-l90-rj', width: 544, height: 544 },
+                  { url: 'https://yt3.googleusercontent.com/abc=w120-h120-l90-rj', width: 120, height: 120 },
+                  { url: 'https://yt3.googleusercontent.com/abc=w60-h60-l90-rj', width: 60, height: 60 },
+                ],
+              },
+            },
+          ],
+        },
+      })
+
+      const result = await searchMusic('x', 1, 'song')
+
+      // 必须升到 1080，且不能是 60
+      expect(result[0]?.cover).toContain('w1080-h1080')
+      expect(result[0]?.cover).not.toContain('w60-h60')
+    })
+
+    it('inherits and upscales the album header cover', async () => {
+      const { resolveCollectionTracks } = await import('./youtubeService.js')
+      getAlbumMock.mockResolvedValue({
+        header: {
+          title: { text: '之乎者也' },
+          strapline_text_one: { text: '羅大佑' },
+          thumbnail: {
+            contents: [
+              { url: 'https://yt3.googleusercontent.com/h=w544-h544-l90-rj', width: 544 },
+              { url: 'https://yt3.googleusercontent.com/h=w60-h60-l90-rj', width: 60 },
+            ],
+          },
+        },
+        contents: [{ id: 'v1', title: 's', duration: { seconds: 100 } }],
+      })
+
+      const result = await resolveCollectionTracks('MPREb_x', 'album')
+
+      expect(result[0]?.cover).toContain('w1080-h1080')
+    })
+  })
   describe('fetchLyrics', () => {
     it('synthesizes LRC timestamps spread across the track duration', async () => {
       const { fetchLyrics } = await import('./youtubeService.js')
@@ -342,4 +393,6 @@ describe('youtubeService', () => {
       expect(result?.lyric).toBe('a\nb')
     })
   })
+
+
 })

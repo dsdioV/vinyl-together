@@ -518,7 +518,9 @@ export function DefaultPlaylistSection() {
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-medium">{pl.name}</p>
                             <p className="text-muted-foreground truncate text-xs">
-                              {pl.trackCount} 首{pl.creator ? ` · ${pl.creator}` : ''}
+                              {pl.trackCount > 0 ? `${pl.trackCount} 首` : ''}
+                  {pl.trackCount > 0 && pl.creator ? ' · ' : ''}
+                  {pl.creator ?? ''}
                             </p>
                           </div>
                         </button>

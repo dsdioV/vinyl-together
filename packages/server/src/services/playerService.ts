@@ -592,12 +592,72 @@ async function _playTrackInRoom(io: TypedServer, roomId: string, track: Track): 
  * 3. **只对 youtube 生效**：其他音源解析是毫秒级（走缓存或轻量接口），
  *    预取没有收益，反而多打上游请求。
  */
+/**
+ * 预取专用：在「模拟移除当前曲目后」的队列视图上，复刻真实播放的选曲逻辑。
+ *
+ * 逻辑必须与 playNextTrackInRoom 内部保持一致，否则预取到的不是真正会播的那首：
+ * - like 模式（songLikes + autoRemovePlayed，房间默认开启）：按「点赞数 desc →
+ *   最早点赞 asc → 队列原序」选出最高优先的一条，**与队列顺序无关**。
+ * - 其他模式：当前曲目在原队列中的下一条（sequential 到末尾返回 null）。
+ *
+ * 注意入参 simulatedQueue 已移除当前曲目，因此 index 语义要相应调整。
+ */
+function pickUpcomingTrack(room: RoomData, simulatedQueue: Track[]): Track | null {
+  if (simulatedQueue.length === 0) return null
+
+  if (room.songLikes && room.autoRemovePlayed) {
+    // 与 queueService.getNextTrackByLikes 的排序规则一致
+    const annotated = simulatedQueue.map((t) => ({
+      track: t,
+      likes: room.trackLikes.get(t.id)?.size ?? 0,
+      lastLikeAt: room.trackLikeTimestamps.get(t.id) ?? Infinity,
+      originalIndex: simulatedQueue.indexOf(t),
+    }))
+    annotated.sort((a, b) => {
+      if (b.likes !== a.likes) return b.likes - a.likes
+      const tsDiff = a.lastLikeAt - b.lastLikeAt
+      if (tsDiff !== 0) return tsDiff
+      return a.originalIndex - b.originalIndex
+    })
+    // shuffle 模式下真实行为是在最高赞组里随机挑，预取退化为该组第一个（有覆盖概率）
+    return annotated[0]?.track ?? null
+  }
+
+  // 非 like 模式：模拟队列已移除当前曲目，原本的「下一条」现在位于同一位置。
+  // 无法确定原 index 时保守取队首（loop-all 下即为下一首）。
+  const physicalIndex = room.queue.findIndex((t) => t.id === room.currentTrack?.id)
+  if (physicalIndex >= 0) {
+    const nextOriginal = room.queue[physicalIndex + 1]
+    if (nextOriginal) {
+      // 确认它仍在模拟队列里（当前曲目被移除不影响后续元素）
+      const found = simulatedQueue.find((t) => t.id === nextOriginal.id)
+      if (found) return found
+    }
+  }
+  if (room.playMode === 'loop-all') return simulatedQueue[0] ?? null
+  return null
+}
 function prefetchNextTrack(roomId: string): void {
   const room = roomRepo.get(roomId)
   if (!room || !room.currentTrack) return
 
-  const next = queueService.getNextTrack(roomId, room.playMode)
-  if (!next || next.source !== 'youtube' || !next.urlId) return
+  // ⚠️ 必须复用「真实的选曲逻辑」，不能自己按队列顺序猜：
+  // 房间默认开启 like 模式（songLikes + autoRemovePlayed），此时下一首由
+  // getNextTrackByLikes() 按点赞数选出，**与队列顺序无关**。
+  // 之前用 getNextTrack() 时，它在 like 模式下会返回「点赞最高的那首」，
+  // 而当前曲目往往就是点赞最高/队首，于是预取到了当前曲目自己
+  // （生产日志实证：Playing: 童年 → Prefetched: 童年），切歌依然要现解析。
+  //
+  // 另外：like 模式下当前曲目播放完会自动移出队列，因此这里先模拟「移除当前曲目」，
+  // 再在同一份队列视图上调用选曲函数，保证预取目标 == 真正会播的那一首。
+  const current = room.currentTrack
+  const willAutoRemove = room.autoRemovePlayed && room.queue.some((t) => t.id === current.id)
+  const simulatedQueue = willAutoRemove ? room.queue.filter((t) => t.id !== current.id) : room.queue
+  if (simulatedQueue.length === 0) return
+
+  const next = pickUpcomingTrack(room, simulatedQueue)
+  if (!next || next.id === current.id) return
+  if (next.source !== 'youtube' || !next.urlId) return
   // 已解析过就不重复打（getStreamUrlResult 内部还会再命中一次缓存）
   if (next.streamUrl) return
 
