@@ -82,4 +82,23 @@ describe('Architecture & music-source invariants', () => {
     // Kugou: delegates play URL to kugouAuthService
     expect(providerSrc).toContain('kugouAuthService')
   })
+
+  it('retains empirical music-source domain invariants (QQ VIP mask, QQ liveness probe, YouTube Range, Netease image/jpg)', () => {
+    const providerSrc = readFileSync(join(repoRoot, 'packages/server/src/services/musicProvider.ts'), 'utf-8')
+    expect(providerSrc).toContain('TENCENT_VIP_ICON_BIT = 1 << 1')
+    expect(providerSrc).not.toMatch(/tencentSongNeedsVip[\s\S]{0,400}(?:pay_month|pay_down|price_track|0x1000000)/)
+
+    const tencentAuthSrc = readFileSync(join(repoRoot, 'packages/server/src/services/tencentAuthService.ts'), 'utf-8')
+    expect(tencentAuthSrc).toContain('GetLoginUserInfo')
+    expect(tencentAuthSrc).toContain('vip_login_base')
+
+    const authCtrlSrc = readFileSync(join(repoRoot, 'packages/server/src/controllers/authController.ts'), 'utf-8')
+    expect(authCtrlSrc).toMatch(/EXPIRY_IS_DEFINITIVE\s*=\s*new Set<MusicSource>\(\['netease',\s*'tencent'\]\)/)
+
+    const musicRouteSrc = readFileSync(join(repoRoot, 'packages/server/src/routes/music.ts'), 'utf-8')
+    expect(musicRouteSrc).toContain("'bytes=0-'")
+
+    const coverRespSrc = readFileSync(join(repoRoot, 'packages/server/src/utils/coverResponse.ts'), 'utf-8')
+    expect(coverRespSrc).toContain("'image/jpg'")
+  })
 })

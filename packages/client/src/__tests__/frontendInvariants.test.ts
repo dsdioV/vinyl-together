@@ -83,4 +83,38 @@ describe('Frontend design & naming invariants', () => {
       .map(({ rel }) => rel)
     expect(badComponents).toEqual([])
   })
+
+  it('requires pointer-events-none on absolute-positioned Search icons inside inputs', () => {
+    const componentFiles = walkFiles(
+      join(clientSrcDir, 'components'),
+      (p) => p.endsWith('.tsx') && !p.endsWith('.test.tsx'),
+    )
+    const violations: string[] = []
+    for (const file of componentFiles) {
+      const src = readFileSync(file, 'utf-8')
+      const matches = src.match(/<Search\b[^>]*>/g) ?? []
+      for (const tag of matches) {
+        if (/\babsolute\b/.test(tag) && !/\bpointer-events-none\b/.test(tag)) {
+          violations.push(`${relPath(file)}: ${tag}`)
+        }
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  it('requires timer cleanup (clearTimeout/clearInterval) whenever hooks or overlays schedule timers', () => {
+    const dirs = [join(clientSrcDir, 'hooks'), join(clientSrcDir, 'components/Overlays')]
+    const files = dirs.flatMap((d) => walkFiles(d, (p) => /\.(ts|tsx)$/.test(p) && !/\.test\.(ts|tsx)$/.test(p)))
+    const violations: string[] = []
+    for (const file of files) {
+      const src = readFileSync(file, 'utf-8')
+      if (/\bsetTimeout\s*\(/.test(src) && !/\bclearTimeout\s*\(/.test(src)) {
+        violations.push(`${relPath(file)}: setTimeout without clearTimeout`)
+      }
+      if (/\bsetInterval\s*\(/.test(src) && !/\bclearInterval\s*\(/.test(src)) {
+        violations.push(`${relPath(file)}: setInterval without clearInterval`)
+      }
+    }
+    expect(violations).toEqual([])
+  })
 })

@@ -291,7 +291,7 @@ export function QueueDrawer({ open, onOpenChange, onRemoveFromQueue, onReorderQu
         {queue.length > 0 && (
           <div className="shrink-0 border-b px-4 py-2">
             <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={queueSearchQuery}
                 onChange={(e) => setQueueSearchQuery(e.target.value)}
