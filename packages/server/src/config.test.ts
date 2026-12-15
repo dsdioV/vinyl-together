@@ -144,3 +144,27 @@ describe('local audio environment validation', () => {
     expect(resolveLocalAudioDataDir(dedicatedDataDir)).toBe(dedicatedDataDir)
   })
 })
+
+describe('TENCENT_FORCE_RELAY validation', () => {
+  it.each([
+    ['true', true],
+    ['1', true],
+    ['false', false],
+    ['0', false],
+  ])('accepts %s and maps it to %s', async (raw, expected) => {
+    vi.stubEnv('NODE_ENV', 'development')
+    vi.stubEnv('TENCENT_FORCE_RELAY', raw)
+    delete process.env.IDENTITY_SECRET
+
+    const { config } = await loadConfig()
+    expect(config.qqRelay.force).toBe(expected)
+  })
+
+  it('rejects arbitrary values outside 1/0/true/false', async () => {
+    vi.stubEnv('NODE_ENV', 'development')
+    vi.stubEnv('TENCENT_FORCE_RELAY', 'yes')
+    delete process.env.IDENTITY_SECRET
+
+    await expect(loadConfig()).rejects.toThrow()
+  })
+})

@@ -19,5 +19,18 @@ export default defineConfig([
       ecmaVersion: 'latest',
       globals: globals.browser,
     },
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['@mui/*', 'antd', 'antd/*', '@chakra-ui/*', '@mantine/*', 'element-plus'],
+              message: 'Use shadcn/ui (@/components/ui/) and lucide-react instead of external UI component libraries.',
+            },
+          ],
+        },
+      ],
+    },
   },
 ])
