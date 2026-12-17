@@ -63,7 +63,7 @@ pnpm install
 pnpm dev
 ```
 
-To customize server environment variables, copy the root `.env.example` to `packages/server/.env`; see the [development guide](docs/architecture/dev-guide.md).
+To customize server environment variables, copy the root [.env.example](.env.example) to `packages/server/.env` and fill in the options you need.
 
 Frontend: http://localhost:5173 | Backend: http://localhost:3001
 
@@ -100,9 +100,9 @@ docker run -d --name vinyl-together --restart unless-stopped \
 >
 > If you expose HTTPS through Nginx / Caddy / 1Panel / Lucky, make sure the proxy forwards `X-Forwarded-Proto`, or the server cannot auto-detect whether it should issue Secure cookies.
 
-Push to main triggers GitHub Actions to build and push the image. See [Architecture Docs](docs/PROJECT_ARCHITECTURE.md) for details.
+Push to main triggers GitHub Actions to build and push the image (see [build.yml](.github/workflows/build.yml) and [ci.yml](.github/workflows/ci.yml)).
 
-Room-local audio needs writable storage (the image bundles FFmpeg/FFprobe) — mount a Docker volume and see the [deployment guide](docs/architecture/deployment.md) for environment variables and reverse-proxy settings.
+Room-local audio needs writable storage (the image bundles FFmpeg/FFprobe); mount a Docker volume to `/app/data/local-audio` if needed, and see [.env.example](.env.example) for environment variable details.
 
 ## Project Structure
 

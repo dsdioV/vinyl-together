@@ -63,7 +63,7 @@ pnpm install
 pnpm dev
 ```
 
-需要自定义服务端环境变量时，请将根目录 `.env.example` 复制为 `packages/server/.env`；详见 [开发指南](docs/architecture/dev-guide.md)。
+需要自定义服务端环境变量时，请将根目录 [.env.example](.env.example) 复制为 `packages/server/.env` 并按注释填写。
 
 前端: http://localhost:5173 | 后端: http://localhost:3001
 
@@ -100,9 +100,9 @@ docker run -d --name vinyl-together --restart unless-stopped \
 >
 > 如果你通过 Nginx / Caddy / 1Panel / Lucky 等反向代理暴露 HTTPS，请确保代理正确透传 `X-Forwarded-Proto`，否则服务端无法自动判断应该下发 Secure cookie。
 
-push 到 main 后 GitHub Actions 自动构建镜像。详见 [架构文档](docs/PROJECT_ARCHITECTURE.md)。
+push 到 main 后由 GitHub Actions 自动构建并推送镜像（见 [build.yml](.github/workflows/build.yml) 与 [ci.yml](.github/workflows/ci.yml)）。
 
-本地音频共享需要可写存储（镜像已内置 FFmpeg/FFprobe），启动时挂载一个 Docker volume 即可；环境变量与反向代理配置详见 [部署文档](docs/architecture/deployment.md)。
+本地音频共享需要可写存储（镜像已内置 FFmpeg/FFprobe），可按需挂载目录到 `/app/data/local-audio`；完整环境变量说明见 [.env.example](.env.example)。
 
 ## 项目结构
 
