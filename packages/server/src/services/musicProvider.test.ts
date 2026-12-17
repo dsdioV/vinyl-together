@@ -9,6 +9,7 @@ const ncmApiMock = vi.hoisted(() => ({
 }))
 const kugouPlaylistTracksMock = vi.hoisted(() => vi.fn())
 const tencentPlaylistTracksMock = vi.hoisted(() => vi.fn())
+const youtubeFetchVideoInfoMock = vi.hoisted(() => vi.fn())
 
 vi.mock('./kugouShortCodeService.js', async () => {
   const actual = await vi.importActual<typeof import('./kugouShortCodeService.js')>('./kugouShortCodeService.js')
@@ -25,6 +26,11 @@ vi.mock('./kugouAuthService.js', async () => {
 vi.mock('./tencentAuthService.js', async () => {
   const actual = await vi.importActual<typeof import('./tencentAuthService.js')>('./tencentAuthService.js')
   return { ...actual, getPlaylistTracks: tencentPlaylistTracksMock }
+})
+
+vi.mock('./youtubeService.js', async () => {
+  const actual = await vi.importActual<typeof import('./youtubeService.js')>('./youtubeService.js')
+  return { ...actual, fetchVideoInfo: youtubeFetchVideoInfoMock }
 })
 
 import { KugouShortCodeError } from './kugouShortCodeService.js'
@@ -96,6 +102,7 @@ function kugouSong(id: number): Record<string, unknown> {
 describe('MusicProvider.getTrackById dispatch', () => {
   beforeEach(() => {
     resolveShortCodeMock.mockReset()
+    youtubeFetchVideoInfoMock.mockReset()
   })
 
   it.each([
@@ -185,6 +192,51 @@ describe('MusicProvider.getTrackById dispatch', () => {
       code: 'KUGOU_SHORT_CODE_NOT_FOUND',
     })
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it.each(['music', 'video'] as const)(
+    'restores a YouTube archive reference from fetchVideoInfo (kind=%s)',
+    async (kind) => {
+      const videoId = 'dQw4w9WgXcQ'
+      const entry = {
+        videoId,
+        title: 'Never Gonna Give You Up',
+        artists: ['Rick Astley'],
+        album: 'Whenever You Need Somebody',
+        duration: 213,
+        cover: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+        kind,
+      }
+      youtubeFetchVideoInfoMock.mockResolvedValue(entry)
+      const provider = new MusicProvider()
+
+      const resolved = await provider.getTrackById('youtube', videoId)
+
+      expect(youtubeFetchVideoInfoMock).toHaveBeenCalledWith(videoId)
+      expect(resolved).toMatchObject({
+        source: 'youtube',
+        sourceId: videoId,
+        urlId: videoId,
+        lyricId: videoId,
+        title: entry.title,
+        artist: entry.artists,
+        album: entry.album,
+        duration: entry.duration,
+        cover: entry.cover,
+        ytKind: kind,
+      })
+      expect(resolved?.id).toEqual(expect.any(String))
+      expect(resolved?.id).not.toBe('')
+    },
+  )
+
+  it('returns null when YouTube cannot resolve the video metadata', async () => {
+    const videoId = 'missingVideo'
+    youtubeFetchVideoInfoMock.mockResolvedValue(null)
+    const provider = new MusicProvider()
+
+    await expect(provider.getTrackById('youtube', videoId)).resolves.toBeNull()
+    expect(youtubeFetchVideoInfoMock).toHaveBeenCalledWith(videoId)
   })
 })
 

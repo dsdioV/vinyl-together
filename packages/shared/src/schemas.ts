@@ -181,7 +181,7 @@ export const defaultQueueRemoveSchema = z.object({ trackId: z.string().max(200) 
  */
 export const defaultQueueImportRefSchema = z.object({
   id: z.string().min(1).max(200),
-  source: z.enum(['netease', 'tencent', 'kugou', 'bilibili', 'bandcamp']),
+  source: z.enum(['netease', 'tencent', 'kugou', 'bilibili', 'bandcamp', 'youtube']),
   sourceId: z.string().min(1).max(200),
   title: z.string().min(1).max(500),
   artist: z.array(z.string().max(200)).max(20),

@@ -1,17 +1,30 @@
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import {
+  buildSnapshotFromHistory,
+  downloadSnapshotFile,
+  formatHistoryAsText,
+  historyToDefaultQueueRefs,
+  restoreSnapshotToRoom,
+} from '@/lib/defaultQueueArchive'
 import { cn, getSourceUrl, getTrackCoverUrl, toQueueTrackInput } from '@/lib/utils'
 import { useRoomStore } from '@/stores/roomStore'
 import { useSocketContext } from '@/providers/SocketProvider'
 import type { PlayedTrack } from '@music-together/shared'
-import { EVENTS } from '@music-together/shared'
+import { EVENTS, LIMITS } from '@music-together/shared'
 import { useIsMobile } from '@/hooks/useIsMobile'
-import { useCallback, useContext, useState } from 'react'
+import { useCallback, useContext, useMemo, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { AbilityContext } from '@/providers/AbilityProvider'
-import { Clock, ExternalLink, Music, Plus, User, X } from 'lucide-react'
+import { Clock, Copy, Download, Ellipsis, ExternalLink, ListPlus, Music, Plus, User, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { MarqueeText } from '@/components/ui/marquee-text'
 import type { MusicSource } from '@music-together/shared'
@@ -56,6 +69,9 @@ export function HistoryDrawer({ open, onOpenChange }: HistoryDrawerProps) {
   const isMobile = useIsMobile()
   const ability = useContext(AbilityContext)
   const canAdd = ability.can('add', 'Queue')
+  const canAddDefault = ability.can('add', 'DefaultQueue')
+  const [addingToDefault, setAddingToDefault] = useState(false)
+  const onlineHistoryCount = useMemo(() => historyToDefaultQueueRefs(playedHistory).tracks.length, [playedHistory])
 
   // Reversed: newest first
   const sortedHistory = useCallback(() => {
@@ -85,6 +101,68 @@ export function HistoryDrawer({ open, onOpenChange }: HistoryDrawerProps) {
     [socket, canAdd],
   )
 
+  const handleCopyHistoryText = useCallback(async () => {
+    const text = formatHistoryAsText(playedHistory)
+    if (!text) {
+      toast.error('点歌历史为空，无法复制')
+      return
+    }
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('当前环境不支持剪贴板')
+      await navigator.clipboard.writeText(text)
+      toast.success(`已复制歌单文本（${text.split('\n').length} 首）`)
+    } catch (error) {
+      toast.error(`复制歌单文本失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }, [playedHistory])
+
+  const handleExportHistoryJson = useCallback(() => {
+    const snapshot = buildSnapshotFromHistory(playedHistory)
+    if (snapshot.tracks.length === 0) {
+      toast.error('点歌历史中没有可导出的在线歌曲')
+      return
+    }
+    try {
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
+      downloadSnapshotFile(snapshot, `vinyl-history-${stamp}.json`)
+      toast.success(`已导出点歌历史（${snapshot.tracks.length} 首）`)
+    } catch (error) {
+      toast.error(`导出点歌历史失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }, [playedHistory])
+
+  const handleAddHistoryToDefault = useCallback(async () => {
+    if (!canAddDefault || addingToDefault) return
+    const { tracks } = historyToDefaultQueueRefs(playedHistory)
+    if (tracks.length === 0) {
+      toast.error('点歌历史中没有可加入默认歌单的在线歌曲')
+      return
+    }
+    const currentRefs = useRoomStore.getState().room?.defaultQueue ?? []
+    if (currentRefs.length >= LIMITS.DEFAULT_QUEUE_MAX_SIZE) {
+      toast.error('默认播放列表已满')
+      return
+    }
+    setAddingToDefault(true)
+    const toastId = toast.loading('正在加入默认歌单…')
+    try {
+      // 复用存档恢复：按当前房间列表去重、按剩余容量截断，并分块发送 DEFAULT_QUEUE_ADD_REFS
+      const result = await restoreSnapshotToRoom({ socket, tracks, currentRefs })
+      if (result.queued === 0) {
+        toast.info(`点歌历史中的 ${result.skippedDuplicates} 首在线歌曲都已在本房间默认歌单中`, { id: toastId })
+        return
+      }
+      const parts = [`已加入默认歌单 ${result.queued} 首`]
+      if (result.skippedDuplicates > 0) parts.push(`跳过重复 ${result.skippedDuplicates} 首`)
+      if (result.truncated > 0) parts.push(`${result.truncated} 首超出默认歌单容量`)
+      toast.success(parts.join('，'), { id: toastId })
+    } catch (error) {
+      toast.error(`加入默认歌单失败：${error instanceof Error ? error.message : String(error)}`, { id: toastId })
+    } finally {
+      setAddingToDefault(false)
+    }
+  }, [canAddDefault, addingToDefault, playedHistory, socket])
+
   return (
     <Drawer open={open} onOpenChange={onOpenChange} direction={isMobile ? 'bottom' : 'right'}>
       <DrawerContent className={cn('flex flex-col overflow-x-hidden p-0', isMobile && 'h-[70vh]')}>
@@ -95,6 +173,40 @@ export function HistoryDrawer({ open, onOpenChange }: HistoryDrawerProps) {
               点歌历史 ({playedHistory.length})
             </DrawerTitle>
             <div className="flex items-center gap-1">
+              {playedHistory.length > 0 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7"
+                      aria-label="点歌历史操作"
+                      title="复制、导出或加入默认歌单"
+                    >
+                      <Ellipsis className="h-4 w-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-44">
+                    <DropdownMenuItem onSelect={() => void handleCopyHistoryText()}>
+                      <Copy className="h-4 w-4" />
+                      复制歌单文本
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => handleExportHistoryJson()}>
+                      <Download className="h-4 w-4" />
+                      导出歌单 JSON
+                    </DropdownMenuItem>
+                    {canAddDefault && (
+                      <DropdownMenuItem
+                        disabled={onlineHistoryCount === 0 || addingToDefault}
+                        onSelect={() => void handleAddHistoryToDefault()}
+                      >
+                        <ListPlus className="h-4 w-4" />
+                        加入默认歌单
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
               {!isMobile && (
                 <Button
                   variant="ghost"

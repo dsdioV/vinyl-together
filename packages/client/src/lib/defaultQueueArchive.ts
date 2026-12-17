@@ -1,5 +1,5 @@
 import { qqMediaMidSchema } from '@music-together/shared'
-import type { DefaultQueueTrackRef } from '@music-together/shared'
+import type { DefaultQueueTrackRef, PlayedTrack } from '@music-together/shared'
 import { EVENTS, LIMITS } from '@music-together/shared'
 import type { Socket } from 'socket.io-client'
 import { emitInChunks } from './batchQueueAdd'
@@ -26,7 +26,7 @@ export const SNAPSHOT_MAX_TRACKS = LIMITS.PLAYLIST_SEARCH_MAX_TRACKS
 const SNAPSHOT_KIND = 'vinyl-default-queue-snapshot'
 const SNAPSHOT_VERSION = 1
 
-const ONLINE_SOURCES: ReadonlySet<string> = new Set(['netease', 'tencent', 'kugou', 'bilibili', 'bandcamp'])
+const ONLINE_SOURCES: ReadonlySet<string> = new Set(['netease', 'tencent', 'kugou', 'bilibili', 'bandcamp', 'youtube'])
 
 function normalizeRef(raw: unknown): DefaultQueueTrackRef | null {
   if (typeof raw !== 'object' || raw === null) return null
@@ -84,6 +84,81 @@ export function buildSnapshotFromRoomRefs(refs: readonly DefaultQueueTrackRef[])
   return { tracks: unique.slice(0, SNAPSHOT_MAX_TRACKS), skippedLocal, duplicates }
 }
 
+// ---------------------------------------------------------------------------
+// 点歌历史导出（只读纯函数，不触碰房间状态与存储）
+// ---------------------------------------------------------------------------
+
+/** 与 HistoryDrawer 一致的展示顺序：最新播放优先（稳定排序，同一时间戳保持原顺序） */
+function newestFirst(history: readonly PlayedTrack[]): PlayedTrack[] {
+  return [...history].sort((a, b) => b.playedAt - a.playedAt)
+}
+
+/**
+ * 把点歌历史收窄为默认歌单引用：最新播放优先，仅保留在线来源（含 YouTube）。
+ * 本地音频随房间销毁，无法跨房间恢复，计入 skippedLocal；其余按 id 与 source:sourceId 双重去重。
+ */
+export function historyToDefaultQueueRefs(history: readonly PlayedTrack[]): {
+  tracks: DefaultQueueTrackRef[]
+  skippedLocal: number
+  duplicates: number
+} {
+  const online: DefaultQueueTrackRef[] = []
+  let skippedLocal = 0
+  for (const entry of newestFirst(history)) {
+    const track = entry.track
+    if (!ONLINE_SOURCES.has(track.source)) {
+      skippedLocal++
+      continue
+    }
+    online.push({
+      id: track.id,
+      source: track.source,
+      sourceId: track.sourceId,
+      title: track.title,
+      artist: [...track.artist],
+      ...(track.mediaMid && qqMediaMidSchema.safeParse(track.mediaMid).success
+        ? { mediaMid: track.mediaMid }
+        : {}),
+    })
+  }
+  const { unique, duplicates } = dedupeRefs(online)
+  return { tracks: unique.slice(0, SNAPSHOT_MAX_TRACKS), skippedLocal, duplicates }
+}
+
+/** 由点歌历史构建默认歌单存档快照（本地音频剔除，在线来源含 YouTube） */
+export function buildSnapshotFromHistory(
+  history: readonly PlayedTrack[],
+  options: { name?: string; savedAt?: number } = {},
+): DefaultQueueSnapshot {
+  const { tracks } = historyToDefaultQueueRefs(history)
+  const name = options.name?.trim()
+  return {
+    savedAt: options.savedAt ?? Date.now(),
+    ...(name ? { name } : {}),
+    tracks,
+  }
+}
+
+/**
+ * 点歌历史格式化为纯文本歌单：每行「歌名 - 歌手」，多歌手以 ' / ' 连接。
+ * 最新播放优先，按歌曲身份（id 与 source:sourceId）去重；本地音频可保留在文本中。
+ * 空历史返回空串。
+ */
+export function formatHistoryAsText(history: readonly PlayedTrack[]): string {
+  const seenIds = new Set<string>()
+  const seenKeys = new Set<string>()
+  const lines: string[] = []
+  for (const entry of newestFirst(history)) {
+    const track = entry.track
+    const key = `${track.source}:${track.sourceId}`
+    if (seenIds.has(track.id) || seenKeys.has(key)) continue
+    seenIds.add(track.id)
+    seenKeys.add(key)
+    lines.push(`${track.title} - ${track.artist.join(' / ')}`)
+  }
+  return lines.join('\n')
+}
+
 /** 读取浏览器本地存档（防御性校验，坏数据静默丢弃） */
 export function readLocalSnapshot(): DefaultQueueSnapshot | null {
   const raw = storage.getDefaultQueueSnapshot() as Record<string, unknown> | null
@@ -130,13 +205,14 @@ export function snapshotToJsonString(snapshot: DefaultQueueSnapshot): string {
   )
 }
 
-export function downloadSnapshotFile(snapshot: DefaultQueueSnapshot): void {
+/** 触发浏览器下载存档 JSON；filename 省略时沿用默认歌单存档文件名 */
+export function downloadSnapshotFile(snapshot: DefaultQueueSnapshot, filename?: string): void {
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
   const blob = new Blob([snapshotToJsonString(snapshot)], { type: 'application/json;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
-  anchor.download = `vinyl-default-queue-${stamp}.json`
+  anchor.download = filename ?? `vinyl-default-queue-${stamp}.json`
   anchor.click()
   URL.revokeObjectURL(url)
 }

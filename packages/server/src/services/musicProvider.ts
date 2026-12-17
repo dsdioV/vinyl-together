@@ -3062,6 +3062,27 @@ export class MusicProvider {
           }
           break
         }
+        case 'youtube': {
+          // 存档恢复只持久化 videoId（sourceId），元数据需回源 YouTube 补全
+          const entry = await youtube.fetchVideoInfo(sourceId)
+          if (entry) {
+            const videoId = entry.videoId || sourceId
+            track = {
+              id: nanoid(),
+              title: entry.title,
+              artist: entry.artists,
+              album: entry.album,
+              duration: entry.duration,
+              cover: entry.cover,
+              source: 'youtube',
+              sourceId: videoId,
+              urlId: videoId,
+              lyricId: videoId,
+              ytKind: entry.kind,
+            }
+          }
+          break
+        }
         default:
           return null
       }

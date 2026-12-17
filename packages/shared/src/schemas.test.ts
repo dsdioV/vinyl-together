@@ -269,6 +269,40 @@ describe('local audio queue input schemas', () => {
   })
 })
 
+describe('default queue import ref schema', () => {
+  const onlineSources = ['netease', 'tencent', 'kugou', 'bilibili', 'bandcamp', 'youtube'] as const
+
+  it('accepts a YouTube ref through defaultQueueAddRefsSchema', () => {
+    const youtubeRef = {
+      id: 'yt-ref-1',
+      source: 'youtube' as const,
+      sourceId: 'dQw4w9WgXcQ',
+      title: 'YouTube Song',
+      artist: ['Some Artist'],
+    }
+    expect(defaultQueueAddRefsSchema.parse({ refs: [youtubeRef] }).refs).toEqual([youtubeRef])
+  })
+
+  it('accepts every online source in default queue import refs', () => {
+    const refs = onlineSources.map((source) => ({
+      id: `ref-${source}`,
+      source,
+      sourceId: `sid-${source}`,
+      title: `Song ${source}`,
+      artist: ['Artist'],
+    }))
+    expect(defaultQueueAddRefsSchema.parse({ refs }).refs).toEqual(refs)
+  })
+
+  it('still rejects local refs in default queue import refs', () => {
+    expect(
+      defaultQueueAddRefsSchema.safeParse({
+        refs: [{ id: 'local-1', source: 'local', sourceId: 'asset', title: 'Local', artist: ['A'] }],
+      }).success,
+    ).toBe(false)
+  })
+})
+
 describe('default queue tracks query schema', () => {
   it('accepts a room id and comma-separated ids', () => {
     expect(defaultQueueTracksQuerySchema.parse({ roomId: 'ROOM1', ids: 'a,b,c' })).toEqual({
