@@ -42,6 +42,10 @@ export interface RoomData {
   persistent: boolean
   /** 持久化房间的 TTL（小时），0 = 永不清除，上限 168 小时 */
   persistentTtlHours: number
+  /** 房间变为无人状态的时间戳（ms）；有在线成员时为 null */
+  emptySince?: number | null
+  /** 运行时瞬态标记：由磁盘恢复为暂停态，避免首位重连用户自动续播 */
+  restoredPaused?: boolean
   /** 点赞数据：trackId → 点赞用户ID集合 */
   trackLikes: Map<string, Set<string>>
   /** 点赞时间戳（tiebreaker）：trackId → 最近点赞时间戳 */
@@ -84,6 +88,7 @@ export interface RoomRepository {
 export interface ChatRepository {
   getHistory(roomId: string): ChatMessage[]
   addMessage(roomId: string, message: ChatMessage): void
+  setHistory(roomId: string, messages: ChatMessage[]): void
   createRoom(roomId: string): void
   deleteRoom(roomId: string): void
 }

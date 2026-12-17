@@ -20,12 +20,14 @@ import { config } from '../config.js'
 import type { TypedServer } from '../middleware/types.js'
 import { chatRepo } from '../repositories/chatRepository.js'
 import { roomRepo } from '../repositories/roomRepository.js'
+import type { RoomData } from '../repositories/types.js'
 import { logger } from '../utils/logger.js'
 import { cleanupRoom as cleanupAuthRoom } from './authService.js'
 import { cleanupRoom as cleanupPlayerRoom } from './playerService.js'
 import { cleanupRoom as cleanupVoteRoom } from './voteService.js'
 import { cleanupRoomRejoinTickets } from './rejoinTicketService.js'
 import { localAudioService } from './localAudioService.js'
+import { notifyRoomStateDirty } from './roomPersistenceNotifier.js'
 
 // ---------------------------------------------------------------------------
 // Module-level state
@@ -42,9 +44,26 @@ let pendingIO: TypedServer | null = null
 // Room deletion timer
 // ---------------------------------------------------------------------------
 
+/**
+ * Compute the epoch timestamp (ms) when an empty room expires, or null if the
+ * room should not auto-delete (occupied, or persistent with TTL <= 0).
+ */
+export function computeRoomExpiration(
+  room: Pick<RoomData, 'persistent' | 'persistentTtlHours'> & { emptySince?: number | null },
+  gracePeriodMs: number = config.room.gracePeriodMs,
+): number | null {
+  const emptySince = room.emptySince ?? null
+  if (emptySince === null) return null
+  if (room.persistent) {
+    if (room.persistentTtlHours <= 0) return null
+    return emptySince + room.persistentTtlHours * 3_600_000
+  }
+  return emptySince + gracePeriodMs
+}
+
 /** 清理房间所有关联数据 */
 export function deleteRoomData(roomId: string): void {
-  // Local audio files are intentionally ephemeral and owned by the room.
+  // Local audio files are owned by the room and deleted when the room is destroyed.
   // Start filesystem cleanup before dropping the in-memory room reference.
   void localAudioService.cleanupRoom(roomId).catch((error: unknown) => {
     logger.error('Local audio room cleanup failed', error, { roomId })
@@ -55,52 +74,62 @@ export function deleteRoomData(roomId: string): void {
   cleanupVoteRoom(roomId)
   cleanupAuthRoom(roomId)
   cleanupRoomRejoinTickets(roomId)
+  notifyRoomStateDirty(true)
 }
 
-export function scheduleDeletion(roomId: string, io?: TypedServer): void {
+export function scheduleDeletion(roomId: string, io?: TypedServer, now: number = Date.now()): void {
   // Prevent duplicate timers if called multiple times for the same room
   cancelDeletionTimer(roomId)
 
   const room = roomRepo.get(roomId)
   if (!room) return
 
-  // 持久化房间：TTL=0 永不清除，TTL>0 按小时计
-  if (room.persistent) {
-    if (room.persistentTtlHours <= 0) {
-      logger.info(`Room ${roomId} is persistent — skipping deletion`, { roomId })
-      return
-    }
-    const ttlMs = room.persistentTtlHours * 3_600_000
-    logger.info(`Room ${roomId} is persistent, will be deleted in ${room.persistentTtlHours}h unless someone rejoins`, {
-      roomId,
-    })
-    const timer = setTimeout(() => {
-      const r = roomRepo.get(roomId)
-      if (r && r.users.length === 0) {
-        deleteRoomData(roomId)
-        logger.info(`Room ${roomId} deleted after ${room!.persistentTtlHours}h TTL (persistent)`, { roomId })
-        if (io) broadcastRoomList(io)
-      }
-      roomDeletionTimers.delete(roomId)
-    }, ttlMs)
-    roomDeletionTimers.set(roomId, timer)
+  if (room.emptySince == null) {
+    room.emptySince = now
+  }
+
+  const deadline = computeRoomExpiration(room, config.room.gracePeriodMs)
+  if (deadline === null) {
+    logger.info(`Room ${roomId} is persistent — skipping deletion`, { roomId })
     return
   }
 
-  // 非持久化房间：短时间断线重连窗口
-  logger.info(
-    `Room ${roomId} is empty, will be deleted in ${config.room.gracePeriodMs / 1000}s unless someone rejoins`,
-    { roomId },
-  )
-  const timer = setTimeout(() => {
-    const r = roomRepo.get(roomId)
-    if (r && r.users.length === 0) {
+  const remainingMs = Math.max(0, deadline - now)
+  if (remainingMs === 0) {
+    if (room.users.length === 0) {
       deleteRoomData(roomId)
-      logger.info(`Room ${roomId} deleted after grace period`, { roomId })
+      logger.info(`Room ${roomId} deleted immediately (expiration already elapsed)`, { roomId })
       if (io) broadcastRoomList(io)
     }
+    return
+  }
+
+  if (room.persistent) {
+    logger.info(
+      `Room ${roomId} is persistent, will be deleted in ${Math.round(remainingMs / 1000)}s unless someone rejoins`,
+      { roomId },
+    )
+  } else {
+    logger.info(`Room ${roomId} is empty, will be deleted in ${Math.round(remainingMs / 1000)}s unless someone rejoins`, {
+      roomId,
+    })
+  }
+
+  const timer = setTimeout(() => {
     roomDeletionTimers.delete(roomId)
-  }, config.room.gracePeriodMs)
+    const r = roomRepo.get(roomId)
+    if (!r || r.users.length > 0) return
+    const currentDeadline = computeRoomExpiration(r, config.room.gracePeriodMs)
+    if (currentDeadline === null || currentDeadline > Date.now()) return
+    deleteRoomData(roomId)
+    logger.info(
+      r.persistent
+        ? `Room ${roomId} deleted after ${r.persistentTtlHours}h TTL (persistent)`
+        : `Room ${roomId} deleted after grace period`,
+      { roomId },
+    )
+    if (io) broadcastRoomList(io)
+  }, remainingMs)
   roomDeletionTimers.set(roomId, timer)
 }
 

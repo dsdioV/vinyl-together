@@ -1,5 +1,6 @@
 import type { ChatMessage, User } from '@music-together/shared'
 import { chatRepo } from '../repositories/chatRepository.js'
+import { notifyRoomStateDirty } from './roomPersistenceNotifier.js'
 
 /** 创建用户聊天消息（客户端用 React 文本渲染，天然防 XSS，无需服务端转义） */
 export function createMessage(roomId: string, user: User, content: string): ChatMessage {
@@ -13,6 +14,7 @@ export function createMessage(roomId: string, user: User, content: string): Chat
   }
 
   chatRepo.addMessage(roomId, message)
+  notifyRoomStateDirty()
   return message
 }
 
@@ -28,6 +30,7 @@ export function createSystemMessage(roomId: string, content: string): ChatMessag
   }
 
   chatRepo.addMessage(roomId, message)
+  notifyRoomStateDirty()
   return message
 }
 

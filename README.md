@@ -43,6 +43,7 @@
 - **点赞模式** -- 点赞数高的歌曲优先播放（需开启自动移出）
 - **长歌单浏览与搜索** -- 外部歌单分段加载并支持最多 10,000 首的全量搜索；默认队列及单次导入上限为 1,000 首，房主可将队列上限调整至 8,192 首
 - **本地音频共享** -- 房间成员可上传受支持的音频，服务端按房间音质处理后加入队列；文件仅在房间生命周期内保留
+- **房间重启持久化** -- 服务端自动将房间设置、歌单、默认播放列表、点赞与聊天记录持久化到磁盘；重启后恢复为暂停状态，不持久化平台登录 Cookie
 - **实时聊天** -- 房间内文字聊天，支持系统消息
 - **角色宽限期** -- 特权用户断线后保留角色 30 秒，重连自动恢复
 - **移动端适配** -- 响应式设计，横竖屏自动切换布局
@@ -75,11 +76,13 @@ Docker 单镜像部署：
 IDENTITY_SECRET="$(openssl rand -hex 32)"
 docker run -d --name vinyl-together --restart unless-stopped \
   -p 3001:3001 \
+  -v vinyl-data:/app/data \
   -e IDENTITY_SECRET="$IDENTITY_SECRET" \
   ghcr.io/dsdiov/vinyl-together:latest
 ```
 
 > 如果宿主机 `3001` 端口已被占用，修改 `-p 宿主机端口:容器端口` 左侧端口即可，例如 `-p 8080:3001`。
+> 挂载 `-v vinyl-data:/app/data` 后，容器重启或重建都会保留房间快照与本地音频文件。
 
 默认自动模式下，前端会按当前访问地址自动连接后端；服务端默认开放所有来源访问，并根据当前请求协议自动决定 cookie 是否带 `Secure`。
 
@@ -91,6 +94,7 @@ docker run -d --name vinyl-together --restart unless-stopped \
 IDENTITY_SECRET="$(openssl rand -hex 32)"
 docker run -d --name vinyl-together --restart unless-stopped \
   -p 3001:3001 \
+  -v vinyl-data:/app/data \
   -e IDENTITY_SECRET="$IDENTITY_SECRET" \
   -e CLIENT_URL=https://music.example.com \
   ghcr.io/dsdiov/vinyl-together:latest
@@ -102,7 +106,7 @@ docker run -d --name vinyl-together --restart unless-stopped \
 
 push 到 main 后由 GitHub Actions 自动构建并推送镜像（见 [build.yml](.github/workflows/build.yml) 与 [ci.yml](.github/workflows/ci.yml)）。
 
-本地音频共享需要可写存储（镜像已内置 FFmpeg/FFprobe），可按需挂载目录到 `/app/data/local-audio`；完整环境变量说明见 [.env.example](.env.example)。
+房间持久化默认开启（快照位于 `/app/data/rooms-snapshot.json`，本地音频位于 `/app/data/local-audio`，镜像已内置 FFmpeg/FFprobe）；重启后房间恢复为暂停状态，不持久化平台登录 Cookie。完整环境变量说明见 [.env.example](.env.example)。
 
 ## 项目结构
 

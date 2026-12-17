@@ -18,6 +18,14 @@ export class InMemoryChatRepository implements ChatRepository {
     }
   }
 
+  setHistory(roomId: string, messages: ChatMessage[]): void {
+    const trimmed =
+      messages.length > LIMITS.CHAT_HISTORY_MAX
+        ? messages.slice(messages.length - LIMITS.CHAT_HISTORY_MAX)
+        : [...messages]
+    this.history.set(roomId, trimmed)
+  }
+
   createRoom(roomId: string): void {
     this.history.set(roomId, [])
   }

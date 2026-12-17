@@ -2,6 +2,7 @@ import type { PlayMode, QueueOrderLikeInfo, Track } from '@music-together/shared
 import { LIMITS, orderQueueForPlayback } from '@music-together/shared'
 import { roomRepo } from '../repositories/roomRepository.js'
 import type { RoomData } from '../repositories/types.js'
+import { notifyRoomStateDirty } from './roomPersistenceNotifier.js'
 
 function getQueueMaxSize(configuredMaxSize?: number): number {
   return Math.min(configuredMaxSize ?? LIMITS.QUEUE_MAX_SIZE, LIMITS.QUEUE_MAX_SIZE_MAX)
@@ -13,6 +14,7 @@ export function addTrack(roomId: string, track: Track): boolean {
   const maxSize = getQueueMaxSize(room.maxQueueSize)
   if (room.queue.length >= maxSize) return false
   room.queue.push(track)
+  notifyRoomStateDirty()
   return true
 }
 
@@ -29,6 +31,7 @@ export function addBatchTracks(roomId: string, tracks: Track[]): number {
   if (available <= 0) return 0
   const toAdd = tracks.slice(0, available)
   room.queue.push(...toAdd)
+  if (toAdd.length > 0) notifyRoomStateDirty()
   return toAdd.length
 }
 
@@ -47,20 +50,24 @@ export function insertAfterCurrent(roomId: string, track: Track): number {
   const currentIndex = currentId ? room.queue.findIndex((t) => t.id === currentId) : -1
   const insertIndex = currentIndex >= 0 ? currentIndex + 1 : 0
   room.queue.splice(insertIndex, 0, track)
+  notifyRoomStateDirty()
   return insertIndex
 }
 
 export function removeTrack(roomId: string, trackId: string): void {
   const room = roomRepo.get(roomId)
   if (room) {
+    const prevLength = room.queue.length
     room.queue = room.queue.filter((t) => t.id !== trackId)
+    if (room.queue.length !== prevLength) notifyRoomStateDirty()
   }
 }
 
 export function clearQueue(roomId: string): void {
   const room = roomRepo.get(roomId)
-  if (room) {
+  if (room && room.queue.length > 0) {
     room.queue = []
+    notifyRoomStateDirty()
   }
 }
 
@@ -85,6 +92,7 @@ export function reorderTracks(roomId: string, trackIds: string[]): void {
     }
   }
   room.queue = reordered
+  notifyRoomStateDirty()
 }
 
 /**

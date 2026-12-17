@@ -43,6 +43,7 @@
 - **Like mode** -- Most-liked song plays next (requires auto-remove)
 - **Large playlist browsing and search** -- Load external playlists in chunks and search all tracks in playlists of up to 10,000 songs; the room queue remains capped at 8,192 songs
 - **Room-local audio** -- Members can upload supported audio files; the server processes them at the room's selected quality and keeps them only for the room lifetime
+- **Room persistence across restarts** -- Automatically persists room settings, queues, default playlists, likes, and chat history to disk; rooms restore paused on restart and platform cookies are not persisted by default
 - **Real-time chat** -- In-room text messaging with system messages
 - **Role grace period** -- Privileged users retain roles for 30s after disconnect
 - **Mobile responsive** -- Adaptive layout with orientation-based switching
@@ -75,11 +76,13 @@ Single-image Docker deployment:
 IDENTITY_SECRET="$(openssl rand -hex 32)"
 docker run -d --name vinyl-together --restart unless-stopped \
   -p 3001:3001 \
+  -v vinyl-data:/app/data \
   -e IDENTITY_SECRET="$IDENTITY_SECRET" \
   ghcr.io/dsdiov/vinyl-together:latest
 ```
 
 > If host port `3001` is already in use, change the left side of `-p <host-port>:<container-port>`, for example `-p 8080:3001`.
+> Mounting `-v vinyl-data:/app/data` preserves room snapshots and room-local audio files across container restarts and recreations.
 
 In default auto mode, the frontend connects back to the current origin automatically; the server allows all origins and decides whether to set the cookie `Secure` flag based on the incoming request protocol.
 
@@ -91,6 +94,7 @@ Production requires a random `IDENTITY_SECRET` of at least 32 characters. It pro
 IDENTITY_SECRET="$(openssl rand -hex 32)"
 docker run -d --name vinyl-together --restart unless-stopped \
   -p 3001:3001 \
+  -v vinyl-data:/app/data \
   -e IDENTITY_SECRET="$IDENTITY_SECRET" \
   -e CLIENT_URL=https://music.example.com \
   ghcr.io/dsdiov/vinyl-together:latest
@@ -102,7 +106,7 @@ docker run -d --name vinyl-together --restart unless-stopped \
 
 Push to main triggers GitHub Actions to build and push the image (see [build.yml](.github/workflows/build.yml) and [ci.yml](.github/workflows/ci.yml)).
 
-Room-local audio needs writable storage (the image bundles FFmpeg/FFprobe); mount a Docker volume to `/app/data/local-audio` if needed, and see [.env.example](.env.example) for environment variable details.
+Room persistence is enabled by default (snapshots are stored at `/app/data/rooms-snapshot.json` and room-local audio under `/app/data/local-audio`; the image bundles FFmpeg/FFprobe). Rooms restore paused on restart, and platform login cookies are not persisted by default. See [.env.example](.env.example) for environment variable details.
 
 ## Project Structure
 

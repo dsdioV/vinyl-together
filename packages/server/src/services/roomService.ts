@@ -6,6 +6,7 @@ import type { RoomData } from '../repositories/types.js'
 import { roomRepo } from '../repositories/roomRepository.js'
 import { chatRepo } from '../repositories/chatRepository.js'
 import { scheduleDeletion, cancelDeletionTimer } from './roomLifecycleService.js'
+import { notifyRoomStateDirty } from './roomPersistenceNotifier.js'
 import { consumeRejoinTicket } from './rejoinTicketService.js'
 import { estimateCurrentTime } from './syncService.js'
 import { updateVoteThreshold } from './voteService.js'
@@ -83,6 +84,7 @@ export function createRoom(
     roundRobin: false,
     persistent,
     persistentTtlHours,
+    emptySince: null,
     trackLikes: new Map(),
     trackLikeTimestamps: new Map(),
     currentTrack: null,
@@ -101,6 +103,7 @@ export function createRoom(
   roomRepo.set(roomId, room)
   chatRepo.createRoom(roomId)
   roomRepo.setSocketMapping(socketId, roomId, userId)
+  notifyRoomStateDirty(true)
 
   logger.info(`Room created: ${roomId} by ${nickname}`, { roomId })
   return { room, user }
@@ -115,8 +118,10 @@ export function joinRoom(
   const room = roomRepo.get(roomId)
   if (!room) return null
 
+  const wasEmpty = room.users.length === 0
   // Cancel any pending room deletion (e.g. user refreshed and is rejoining)
   cancelDeletionTimer(roomId)
+  room.emptySince = null
 
   const userId = persistentUserId || socketId
   const isCreator = userId === room.creatorId
@@ -135,6 +140,7 @@ export function joinRoom(
     existing.role = resolveRole()
     roomRepo.setSocketMapping(socketId, roomId, userId)
     const hostChanged = electConductor(room)
+    if (wasEmpty) notifyRoomStateDirty(true)
     return { room, user: existing, hostChanged }
   }
 
@@ -146,6 +152,7 @@ export function joinRoom(
 
   // Re-elect conductor (owner joining takes priority over current conductor)
   const hostChanged = electConductor(room)
+  if (wasEmpty) notifyRoomStateDirty(true)
 
   logger.info(`User ${nickname} joined room ${roomId} as ${role}`, { roomId })
   return { room, user, hostChanged }
@@ -185,7 +192,10 @@ export function leaveRoom(
 
   // If room is empty, schedule deletion after grace period
   if (room.users.length === 0) {
-    scheduleDeletion(roomId, io)
+    const emptyNow = Date.now()
+    room.emptySince = emptyNow
+    scheduleDeletion(roomId, io, emptyNow)
+    notifyRoomStateDirty(true)
     return { roomId, user, room, hostChanged: false, voteUpdated: false }
   }
 
@@ -269,6 +279,8 @@ export function updateSettings(
   if (settings.maxQueueSize !== undefined) {
     room.maxQueueSize = Math.min(settings.maxQueueSize, LIMITS.QUEUE_MAX_SIZE_MAX)
   }
+
+  notifyRoomStateDirty()
 }
 
 export function setUserRole(roomId: string, targetUserId: string, role: 'admin' | 'member'): boolean {
@@ -287,6 +299,7 @@ export function setUserRole(roomId: string, targetUserId: string, role: 'admin' 
   }
   // Re-elect conductor (admin promotion/demotion may change priority)
   electConductor(room)
+  notifyRoomStateDirty()
   return true
 }
 

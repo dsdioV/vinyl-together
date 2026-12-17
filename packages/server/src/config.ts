@@ -2,7 +2,7 @@ import 'dotenv/config'
 import * as z from 'zod/v4'
 import { TIMING } from '@music-together/shared'
 import { readFileSync } from 'node:fs'
-import { dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -35,7 +35,11 @@ const envSchema = z.object({
   IDENTITY_COOKIE_SECURE: z.enum(['true', 'false']).optional(),
   AUTO_FALLBACK_ENABLED: z.enum(['true', 'false']).default('true'),
   TENCENT_FORCE_RELAY: z.enum(['true', 'false', '1', '0']).default('false'),
-  LOCAL_AUDIO_DATA_DIR: z.string().trim().min(1).default('./data/local-audio'),
+  DATA_DIR: z.preprocess(blankToUndefined, z.string().trim().min(1).default('./data')),
+  ROOM_PERSISTENCE_ENABLED: z.enum(['true', 'false', '1', '0']).default('true'),
+  ROOM_PERSISTENCE_DEBOUNCE_MS: positiveIntegerFromEnv(1500, MAX_TIMER_DELAY_MS),
+  LOCAL_AUDIO_PERSISTENCE_ENABLED: z.enum(['true', 'false', '1', '0']).default('true'),
+  LOCAL_AUDIO_DATA_DIR: z.preprocess(blankToUndefined, z.string().trim().min(1).optional()),
   LOCAL_AUDIO_MAX_UPLOAD_MIB: positiveIntegerFromEnv(500, MAX_SAFE_MIB),
   LOCAL_AUDIO_ROOM_QUOTA_MIB: positiveIntegerFromEnv(1024, MAX_SAFE_MIB),
   LOCAL_AUDIO_SERVER_QUOTA_MIB: positiveIntegerFromEnv(2560, MAX_SAFE_MIB),
@@ -60,11 +64,11 @@ export function resolveIdentitySecret(value: string | undefined, production: boo
   return value ?? DEV_IDENTITY_SECRET
 }
 
-export function resolveLocalAudioDataDir(value: string, workingDirectory = process.cwd()): string {
+export function resolveDedicatedDataDir(value: string, envName: string, workingDirectory = process.cwd()): string {
   const cwd = resolve(workingDirectory)
   const dataDir = resolve(cwd, value)
   if (dataDir === parse(dataDir).root) {
-    throw new Error('LOCAL_AUDIO_DATA_DIR must not be a filesystem root')
+    throw new Error(`${envName} must not be a filesystem root`)
   }
   const cwdFromDataDir = relative(dataDir, cwd)
   const dataDirContainsWorkingDirectory =
@@ -72,24 +76,40 @@ export function resolveLocalAudioDataDir(value: string, workingDirectory = proce
     (cwdFromDataDir !== '..' && !cwdFromDataDir.startsWith(`..${sep}`) && !isAbsolute(cwdFromDataDir))
 
   if (dataDirContainsWorkingDirectory) {
-    throw new Error(
-      'LOCAL_AUDIO_DATA_DIR must be a dedicated directory, not the service working directory or its parent',
-    )
+    throw new Error(`${envName} must be a dedicated directory, not the service working directory or its parent`)
   }
   return dataDir
 }
 
+export function resolveLocalAudioDataDir(value: string, workingDirectory = process.cwd()): string {
+  return resolveDedicatedDataDir(value, 'LOCAL_AUDIO_DATA_DIR', workingDirectory)
+}
+
 const identitySecret = resolveIdentitySecret(env.IDENTITY_SECRET, isProd)
 const explicitOrigins = [env.CLIENT_URL, ...env.CORS_ORIGINS.split(',')].map((origin) => origin.trim()).filter(Boolean)
+const dataDir = resolveDedicatedDataDir(env.DATA_DIR, 'DATA_DIR')
+const localAudioDataDir = env.LOCAL_AUDIO_DATA_DIR
+  ? resolveLocalAudioDataDir(env.LOCAL_AUDIO_DATA_DIR)
+  : resolveLocalAudioDataDir(join(dataDir, 'local-audio'))
+const roomPersistenceEnabled = env.ROOM_PERSISTENCE_ENABLED === 'true' || env.ROOM_PERSISTENCE_ENABLED === '1'
+const localAudioPersistenceEnabled =
+  roomPersistenceEnabled && (env.LOCAL_AUDIO_PERSISTENCE_ENABLED === 'true' || env.LOCAL_AUDIO_PERSISTENCE_ENABLED === '1')
 
 export const config = {
   version: rootPkg.version as string,
   port: env.PORT,
   isProd,
+  dataDir,
   clientUrl: explicitOrigins[0] ?? 'auto',
   explicitOrigins,
   room: {
     gracePeriodMs: TIMING.ROOM_GRACE_PERIOD_MS,
+  },
+  roomPersistence: {
+    enabled: roomPersistenceEnabled,
+    snapshotPath: join(dataDir, 'rooms-snapshot.json'),
+    debounceMs: env.ROOM_PERSISTENCE_DEBOUNCE_MS,
+    preserveLocalAudio: localAudioPersistenceEnabled,
   },
   player: {
     nextDebounceMs: TIMING.PLAYER_NEXT_DEBOUNCE_MS,
@@ -110,7 +130,7 @@ export const config = {
     force: env.TENCENT_FORCE_RELAY === 'true' || env.TENCENT_FORCE_RELAY === '1',
   },
   localAudio: {
-    dataDir: resolveLocalAudioDataDir(env.LOCAL_AUDIO_DATA_DIR),
+    dataDir: localAudioDataDir,
     maxUploadBytes: env.LOCAL_AUDIO_MAX_UPLOAD_MIB * BYTES_PER_MIB,
     roomQuotaBytes: env.LOCAL_AUDIO_ROOM_QUOTA_MIB * BYTES_PER_MIB,
     serverQuotaBytes: env.LOCAL_AUDIO_SERVER_QUOTA_MIB * BYTES_PER_MIB,

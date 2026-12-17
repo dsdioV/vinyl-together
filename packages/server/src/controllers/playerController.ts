@@ -13,6 +13,7 @@ import { createWithRoom } from '../middleware/withRoom.js'
 import { checkSocketRateLimit } from '../middleware/socketRateLimiter.js'
 import { roomRepo } from '../repositories/roomRepository.js'
 import * as playerService from '../services/playerService.js'
+import { notifyRoomStateDirty } from '../services/roomPersistenceNotifier.js'
 import * as roomService from '../services/roomService.js'
 import { estimateCurrentTime } from '../services/syncService.js'
 import { logger } from '../utils/logger.js'
@@ -42,8 +43,9 @@ export function registerPlayerController(io: TypedServer, socket: TypedSocket) {
       }
       if (!track) return
 
-      // Resume: same track already loaded and has stream URL → keep position
-      if (!trackId && ctx.room.currentTrack?.id === track.id && ctx.room.currentTrack?.streamUrl) {
+      // Resume: same track already loaded (including a restored paused track whose
+      // ephemeral streamUrl was stripped on restart) → keep saved position
+      if (!trackId && ctx.room.currentTrack?.id === track.id) {
         await playerService.resumeTrack(ctx.io, ctx.roomId, ctx.socket)
         return
       }
@@ -101,6 +103,7 @@ export function registerPlayerController(io: TypedServer, socket: TypedSocket) {
       const parsed = playerSetModeSchema.safeParse(data)
       if (!parsed.success) return
       ctx.room.playMode = parsed.data.mode
+      notifyRoomStateDirty()
       // Broadcast updated room state so all clients see the new play mode
       ctx.io.to(ctx.roomId).emit(EVENTS.ROOM_STATE, roomService.toPublicRoomState(ctx.room))
       logger.info(`Play mode set to ${parsed.data.mode}`, {

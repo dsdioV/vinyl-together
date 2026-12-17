@@ -17,6 +17,7 @@ import * as authService from './authService.js'
 import * as chatService from './chatService.js'
 import { estimateCurrentTime } from './syncService.js'
 import { broadcastRoomList } from './roomLifecycleService.js'
+import { notifyRoomStateDirty } from './roomPersistenceNotifier.js'
 import { toPublicRoomState } from '../utils/roomUtils.js'
 import { resolveDefaultQueueRef } from '../utils/defaultQueueRef.js'
 import { config } from '../config.js'
@@ -302,8 +303,13 @@ async function refreshLocalTrack(roomId: string, track: Track, allowPendingCurre
  * Returns true on success, false on failure.
  * Serialized per room via mutex to prevent concurrent state corruption.
  */
-export function playTrackInRoom(io: TypedServer, roomId: string, track: Track): Promise<boolean> {
-  return withPlayMutex(roomId, () => _playTrackInRoom(io, roomId, track))
+export function playTrackInRoom(
+  io: TypedServer,
+  roomId: string,
+  track: Track,
+  options?: { startTime?: number },
+): Promise<boolean> {
+  return withPlayMutex(roomId, () => _playTrackInRoom(io, roomId, track, options))
 }
 
 /**
@@ -319,7 +325,12 @@ export function autoPlayIfEmpty(io: TypedServer, roomId: string, track: Track): 
   })
 }
 
-async function _playTrackInRoom(io: TypedServer, roomId: string, track: Track): Promise<boolean> {
+async function _playTrackInRoom(
+  io: TypedServer,
+  roomId: string,
+  track: Track,
+  options?: { startTime?: number },
+): Promise<boolean> {
   const room = roomRepo.get(roomId)
   if (!room) return false
 
@@ -549,13 +560,22 @@ async function _playTrackInRoom(io: TypedServer, roomId: string, track: Track): 
 
   // Update room state — align serverTimestamp with the scheduled execution time
   // so that estimateCurrentTime() is accurate before the first conductor report.
+  const requestedStart =
+    typeof options?.startTime === 'number' && Number.isFinite(options.startTime) && options.startTime > 0
+      ? resolved.duration > 0
+        ? Math.min(options.startTime, resolved.duration)
+        : options.startTime
+      : 0
+
   room.currentTrack = resolved
+  room.restoredPaused = false
   const scheduleTime = getScheduleTime(roomId)
   room.playState = {
     isPlaying: true,
-    currentTime: 0,
+    currentTime: requestedStart,
     serverTimestamp: scheduleTime,
   }
+  notifyRoomStateDirty()
 
   io.to(roomId).emit(EVENTS.PLAYER_PLAY, {
     track: resolved,
@@ -702,10 +722,12 @@ export async function resumeTrack(io: TypedServer, roomId: string, _initiatorSoc
   // If the current track has no streamUrl, re-resolve it instead of just
   // flipping isPlaying (the client has no Howl instance and would silently
   // ignore the RESUME event).  This can happen after long uptime when a
-  // previously resolved URL expired or was lost in a race.
+  // previously resolved URL expired or after a server restart where ephemeral
+  // stream URLs were stripped from the persisted snapshot.
   if (!room.currentTrack.streamUrl) {
     logger.warn(`resumeTrack: currentTrack "${room.currentTrack.title}" has no streamUrl — re-resolving`, { roomId })
-    const ok = await playTrackInRoom(io, roomId, room.currentTrack)
+    const savedTime = room.playState.currentTime
+    const ok = await playTrackInRoom(io, roomId, room.currentTrack, { startTime: savedTime })
     if (!ok) {
       // Re-resolution also failed — skip to next track to unstick the room
       logger.warn(`resumeTrack: re-resolution failed, skipping to next track`, { roomId })
@@ -715,7 +737,9 @@ export async function resumeTrack(io: TypedServer, roomId: string, _initiatorSoc
   }
 
   const scheduleTime = getScheduleTime(roomId)
+  room.restoredPaused = false
   room.playState = { ...room.playState, isPlaying: true, serverTimestamp: scheduleTime }
+  notifyRoomStateDirty()
   // All clients (including initiator) must execute at the same scheduled moment
   io.to(roomId).emit(EVENTS.PLAYER_RESUME, {
     playState: scheduled(room.playState, roomId, scheduleTime),
@@ -732,6 +756,7 @@ export function pauseTrack(io: TypedServer, roomId: string, _initiatorSocket?: T
   // Snapshot estimated position before pausing so resume starts from the correct point
   const snapshotTime = estimateCurrentTime(roomId)
   room.playState = { isPlaying: false, currentTime: snapshotTime, serverTimestamp: Date.now() }
+  notifyRoomStateDirty()
   // All clients must pause at the same scheduled moment
   io.to(roomId).emit(EVENTS.PLAYER_PAUSE, { playState: scheduled(room.playState, roomId) })
 }
@@ -747,6 +772,7 @@ export function seekTrack(io: TypedServer, roomId: string, currentTime: number, 
     currentTime,
     serverTimestamp: room.playState.isPlaying ? scheduleTime : Date.now(),
   }
+  notifyRoomStateDirty()
   // All clients must seek at the same scheduled moment
   io.to(roomId).emit(EVENTS.PLAYER_SEEK, { playState: scheduled(room.playState, roomId, scheduleTime) })
 }
@@ -762,6 +788,7 @@ export function setCurrentTrack(roomId: string, track: Track | null): void {
   const room = roomRepo.get(roomId)
   if (room) {
     room.currentTrack = track
+    room.restoredPaused = false
     room.playState = {
       isPlaying: track !== null,
       currentTime: 0,
@@ -777,6 +804,7 @@ export function setCurrentTrack(roomId: string, track: Track | null): void {
  */
 export function stopPlayback(io: TypedServer, roomId: string): void {
   setCurrentTrack(roomId, null)
+  notifyRoomStateDirty()
   io.to(roomId).emit(EVENTS.PLAYER_PAUSE, {
     playState: { isPlaying: false, currentTime: 0, serverTimestamp: Date.now(), serverTimeToExecute: Date.now() },
   })
@@ -913,6 +941,7 @@ async function _executePlayNext(
   if (finishedRequester) {
     room.lastPlayedRequester = finishedRequester
   }
+  notifyRoomStateDirty()
 
   // Priority mode (round-robin or like priority) bypasses index-based selection.
   // Otherwise compute next track index using the OLD current index, but
@@ -1041,6 +1070,7 @@ async function pickFromDefaultQueue(io: TypedServer, roomId: string): Promise<Tr
     }
 
     room.defaultQueue.splice(index, 1)
+    notifyRoomStateDirty()
     io.to(roomId).emit(EVENTS.DEFAULT_QUEUE_DELTA, { type: 'remove', trackIds: [ref.id] })
     const msg = chatService.createSystemMessage(roomId, `「${ref.title}」已无法解析，已从默认播放列表移除`)
     io.to(roomId).emit(EVENTS.CHAT_MESSAGE, msg)
@@ -1081,9 +1111,10 @@ export async function syncPlaybackToSocket(
   }
 
   if (room.currentTrack?.streamUrl) {
-    // Alone in room + track was paused → auto-resume (user rejoining)
-    const shouldAutoPlay = isAloneInRoom || room.playState.isPlaying
-    if (isAloneInRoom && !room.playState.isPlaying) {
+    // Alone in room + track was paused → auto-resume (user rejoining),
+    // except when the room was restored paused from disk after a server restart.
+    const shouldAutoPlay = !room.restoredPaused && (isAloneInRoom || room.playState.isPlaying)
+    if (shouldAutoPlay && !room.playState.isPlaying) {
       room.playState = { ...room.playState, isPlaying: true, serverTimestamp: Date.now() }
     }
 
@@ -1105,11 +1136,11 @@ export async function syncPlaybackToSocket(
       },
       ...(room.roundRobinOrder ? { roundRobinOrder: [...room.roundRobinOrder] } : {}),
     })
-  } else if (isAloneInRoom && room.queue.length > 0) {
+  } else if (!room.currentTrack && isAloneInRoom && room.queue.length > 0) {
     // No current track but queue has items → start playing from queue
     const firstTrack = room.queue[0]
     await playTrackInRoom(io, roomId, firstTrack)
-  } else if (isAloneInRoom) {
+  } else if (!room.currentTrack && isAloneInRoom) {
     // No current track, queue empty, but default queue has items → random pick
     const picked = await pickFromDefaultQueue(io, roomId)
     if (picked) await playTrackInRoom(io, roomId, picked)

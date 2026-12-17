@@ -1,5 +1,5 @@
 import { createWriteStream, type WriteStream } from 'node:fs'
-import { mkdir, rename, rm, stat, statfs } from 'node:fs/promises'
+import { mkdir, readdir, rename, rm, stat, statfs } from 'node:fs/promises'
 import path from 'node:path'
 import type { IncomingHttpHeaders } from 'node:http'
 import type { Readable } from 'node:stream'
@@ -37,6 +37,8 @@ import { issueLocalAudioAccessTokenAt, type LocalAudioAccessVariant } from './lo
 import { toDefaultQueueRef } from '../utils/defaultQueueRef.js'
 import { logger } from '../utils/logger.js'
 import { toPublicRoomState, toPublicRoomStateForMember } from '../utils/roomUtils.js'
+import { notifyRoomStateDirty } from './roomPersistenceNotifier.js'
+import type { PersistedLocalAudioAsset } from './roomPersistenceSchema.js'
 
 const INPUT_IDLE_TIMEOUT_MS = 60_000
 const TASK_RETENTION_MS = 30 * 60_000
@@ -118,6 +120,8 @@ export interface LocalAudioServiceOptions {
   serverQuotaBytes?: number
   tempQuotaBytes?: number
   minFreeBytes?: number
+  /** Preserve committed asset files across startup/shutdown (for room persistence). */
+  preserveAssets?: boolean
 }
 
 function bytesToMiB(bytes: number): number {
@@ -275,6 +279,7 @@ export class LocalAudioService {
   readonly serverQuotaBytes: number
   readonly tempQuotaBytes: number
   readonly minFreeBytes: number
+  readonly preserveAssets: boolean
 
   private readonly rooms = new Map<string, RoomIndex>()
   private readonly roomCleanupPromises = new Map<string, Promise<void>>()
@@ -296,6 +301,7 @@ export class LocalAudioService {
     this.serverQuotaBytes = options.serverQuotaBytes ?? config.localAudio.serverQuotaBytes
     this.tempQuotaBytes = options.tempQuotaBytes ?? config.localAudio.tempQuotaBytes
     this.minFreeBytes = options.minFreeBytes ?? config.localAudio.minFreeBytes
+    this.preserveAssets = options.preserveAssets ?? false
     this.media =
       options.media ??
       createLocalAudioMedia({
@@ -419,14 +425,19 @@ export class LocalAudioService {
     if (root === path.parse(root).root || root.length < 8) {
       throw new Error(`Refusing to use unsafe local audio data directory: ${root}`)
     }
-    // Room state is in memory, so every file from a previous process has no
-    // owner and must be removed before accepting new uploads.
-    for (const directory of [this.assetsDir, this.tempDir]) {
-      await rm(directory, { recursive: true, force: true })
-      await mkdir(directory, { recursive: true, mode: 0o750 })
+    // Temporary upload/transcode files are always ephemeral and cleared on boot.
+    await rm(this.tempDir, { recursive: true, force: true })
+    await mkdir(this.tempDir, { recursive: true, mode: 0o750 })
+    if (this.preserveAssets) {
+      await mkdir(this.assetsDir, { recursive: true, mode: 0o750 })
+    } else {
+      // Without persistence, every file from a previous process has no owner
+      // and must be removed before accepting new uploads.
+      await rm(this.assetsDir, { recursive: true, force: true })
+      await mkdir(this.assetsDir, { recursive: true, mode: 0o750 })
     }
     this.initialized = true
-    logger.info(`Local audio storage initialized at ${root}`)
+    logger.info(`Local audio storage initialized at ${root} (preserveAssets=${this.preserveAssets})`)
   }
 
   private async ensureInitialized(): Promise<void> {
@@ -1094,6 +1105,7 @@ export class LocalAudioService {
         this.updateTask(task, { stage: 'ready', progress: 1, assetId })
         this.emitAsset(asset)
         this.emitSnapshot(task.roomId)
+        notifyRoomStateDirty()
         committed = true
         await this.cleanupTaskFilesOrSchedule(task)
         if (task.addToQueue) {
@@ -1212,6 +1224,7 @@ export class LocalAudioService {
     const ref = toDefaultQueueRef(track)
     room.defaultQueue.push(ref)
     this.broadcastDefaultQueueDelta(roomId, { type: 'add', tracks: [ref] })
+    notifyRoomStateDirty()
     return track
   }
 
@@ -1282,6 +1295,7 @@ export class LocalAudioService {
     if (patch.album !== undefined) asset.album = safeMetadataText(patch.album, '本地音乐')
     this.propagateAssetMetadata(roomId, asset)
     this.emitAsset(asset)
+    notifyRoomStateDirty()
     return this.toPublicAsset(asset)
   }
 
@@ -1470,6 +1484,7 @@ export class LocalAudioService {
     currentIndex.assets.delete(asset.assetId)
     this.finalBytes = Math.max(0, this.finalBytes - asset.sizeBytes)
     this.emitSnapshot(asset.roomId)
+    notifyRoomStateDirty()
   }
 
   getVariant(
@@ -1597,16 +1612,228 @@ export class LocalAudioService {
     }
   }
 
+  exportRoomAssets(roomId: string): PersistedLocalAudioAsset[] {
+    const index = this.rooms.get(roomId)
+    if (!index) return []
+    const exported: PersistedLocalAudioAsset[] = []
+    for (const asset of index.assets.values()) {
+      if (asset.pendingDelete || asset.status !== 'ready') continue
+      exported.push({
+        assetId: asset.assetId,
+        title: asset.title,
+        artist: [...asset.artist],
+        album: asset.album,
+        duration: asset.duration,
+        uploadedByUserId: asset.uploadedByUserId,
+        uploadedByNickname: asset.uploadedByNickname,
+        createdAt: asset.createdAt,
+        audioQuality: asset.audioQuality,
+        primaryFormat: asset.primaryFormat,
+        primaryMimeType: asset.primaryMimeType,
+        hasFallback: Boolean(asset.hasFallback && asset.fallbackPath),
+        codec: asset.codec,
+        ...(asset.bitrate !== undefined ? { bitrate: asset.bitrate } : {}),
+        originalFileName: asset.originalFileName,
+        hasCover: Boolean(asset.coverPath),
+      })
+    }
+    return exported
+  }
+
+  async restoreRoomAssets(roomId: string, persistedAssets: PersistedLocalAudioAsset[]): Promise<Set<string>> {
+    await this.ensureInitialized()
+    const validIds = new Set<string>()
+    if (persistedAssets.length === 0) return validIds
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(roomId)) return validIds
+
+    const index = this.roomIndex(roomId)
+    for (const meta of persistedAssets) {
+      if (typeof meta.assetId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(meta.assetId)) continue
+      const assetDir = path.resolve(this.assetsDir, roomId, meta.assetId)
+      const rel = path.relative(this.assetsDir, assetDir)
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue
+
+      const primaryPath = path.join(assetDir, meta.primaryFormat === 'flac' ? 'primary.flac' : 'primary.mp3')
+      let primarySize = 0
+      try {
+        const primaryStat = await stat(primaryPath)
+        if (!primaryStat.isFile() || primaryStat.size <= 0) continue
+        primarySize = primaryStat.size
+      } catch {
+        continue
+      }
+
+      let fallbackPath: string | undefined
+      let fallbackSizeBytes: number | undefined
+      if (meta.hasFallback) {
+        const candidate = path.join(assetDir, 'fallback.mp3')
+        try {
+          const fbStat = await stat(candidate)
+          if (fbStat.isFile() && fbStat.size > 0) {
+            fallbackPath = candidate
+            fallbackSizeBytes = fbStat.size
+          }
+        } catch {
+          // Optional fallback missing on disk; primary remains playable.
+        }
+      }
+
+      let coverPath: string | undefined
+      let coverSizeBytes = 0
+      if (meta.hasCover) {
+        const candidate = path.join(assetDir, 'cover.jpg')
+        try {
+          const coverStat = await stat(candidate)
+          if (coverStat.isFile() && coverStat.size > 0) {
+            coverPath = candidate
+            coverSizeBytes = coverStat.size
+          }
+        } catch {
+          // Optional cover missing on disk; asset remains playable without cover.
+        }
+      }
+
+      const actualSize = primarySize + (fallbackSizeBytes ?? 0) + coverSizeBytes
+      if (
+        this.roomBytes(index) + actualSize > this.roomQuotaBytes ||
+        this.finalBytes + actualSize > this.serverQuotaBytes
+      ) {
+        logger.warn('Skipping persisted local audio asset due to quota limit', {
+          roomId,
+          assetId: meta.assetId,
+          actualSize,
+        })
+        continue
+      }
+
+      const record: AssetRecord = {
+        roomId,
+        assetId: meta.assetId,
+        title: meta.title,
+        artist: [...meta.artist],
+        album: meta.album,
+        duration: meta.duration,
+        cover: coverPath ? this.assetUrl(roomId, meta.assetId, 'cover') : '',
+        uploadedByUserId: meta.uploadedByUserId,
+        uploadedByNickname: meta.uploadedByNickname,
+        createdAt: meta.createdAt,
+        sizeBytes: actualSize,
+        audioQuality: meta.audioQuality,
+        primaryFormat: meta.primaryFormat,
+        hasFallback: Boolean(fallbackPath),
+        codec: meta.codec,
+        ...(meta.bitrate !== undefined ? { bitrate: meta.bitrate } : {}),
+        status: 'ready',
+        originalFileName: meta.originalFileName,
+        primaryPath,
+        primaryMimeType: meta.primaryMimeType,
+        primarySizeBytes: primarySize,
+        fallbackPath,
+        fallbackSizeBytes,
+        coverPath,
+        pendingDelete: false,
+        activeStreams: 0,
+        activeStreamClosers: new Set(),
+        deleteRetryCount: 0,
+      }
+      index.assets.set(meta.assetId, record)
+      this.finalBytes += actualSize
+      validIds.add(meta.assetId)
+    }
+
+    if (index.assets.size === 0 && index.tasks.size === 0) {
+      this.rooms.delete(roomId)
+    }
+    return validIds
+  }
+
+  async pruneOrphanAssetDirs(validAssetsByRoom: ReadonlyMap<string, ReadonlySet<string>>): Promise<void> {
+    await this.ensureInitialized()
+    let roomEntries
+    try {
+      roomEntries = await readdir(this.assetsDir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const roomEntry of roomEntries) {
+      const roomDir = path.join(this.assetsDir, roomEntry.name)
+      const validAssetIds = validAssetsByRoom.get(roomEntry.name)
+      if (!roomEntry.isDirectory() || !validAssetIds || validAssetIds.size === 0) {
+        await rm(roomDir, { recursive: true, force: true }).catch((error: unknown) => {
+          logger.warn('Failed to prune orphan local audio room directory', { roomDir, error: String(error) })
+        })
+        continue
+      }
+      let assetEntries
+      try {
+        assetEntries = await readdir(roomDir, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const assetEntry of assetEntries) {
+        if (!assetEntry.isDirectory() || !validAssetIds.has(assetEntry.name)) {
+          await rm(path.join(roomDir, assetEntry.name), { recursive: true, force: true }).catch((error: unknown) => {
+            logger.warn('Failed to prune orphan local audio asset directory', {
+              roomId: roomEntry.name,
+              assetId: assetEntry.name,
+              error: String(error),
+            })
+          })
+        }
+      }
+    }
+  }
+
   async shutdown(): Promise<void> {
     this.beginShutdown()
-    for (const [roomId] of this.rooms) await this.cleanupRoom(roomId)
+    if (!this.preserveAssets) {
+      for (const [roomId] of this.rooms) await this.cleanupRoom(roomId)
+      while (this.roomCleanupPromises.size > 0) {
+        await Promise.all(Array.from(this.roomCleanupPromises.values()))
+      }
+      return
+    }
+
+    // Persistence enabled: cancel active tasks and clear temporary files without
+    // deleting committed asset directories that belong to persisted rooms.
+    const tempFilesToRemove: string[] = []
+    for (const index of this.rooms.values()) {
+      for (const task of index.tasks.values()) {
+        if (isActiveStage(task.stage)) {
+          task.abortController.abort(new Error('server shutting down'))
+          task.requestDestroy?.()
+          task.stage = 'cancelled'
+        }
+        if (task.inputTimer) clearTimeout(task.inputTimer)
+        if (task.retentionTimer) clearTimeout(task.retentionTimer)
+        if (task.cleanupTimer) clearTimeout(task.cleanupTimer)
+        task.inputTimer = undefined
+        task.retentionTimer = undefined
+        task.cleanupTimer = undefined
+        tempFilesToRemove.push(task.partPath, task.inputPath)
+      }
+      for (const asset of index.assets.values()) {
+        if (asset.deleteTimer) clearTimeout(asset.deleteTimer)
+        asset.deleteTimer = undefined
+        this.closeActiveStreams(asset)
+      }
+    }
+    this.rooms.clear()
+    this.tempReservedBytes = 0
+    this.finalReservedBytes = 0
+    this.finalBytes = 0
+
+    await Promise.all(tempFilesToRemove.map((file) => rm(file, { force: true }).catch(() => undefined)))
+    await rm(this.tempDir, { recursive: true, force: true }).catch(() => undefined)
     while (this.roomCleanupPromises.size > 0) {
       await Promise.all(Array.from(this.roomCleanupPromises.values()))
     }
   }
 }
 
-export const localAudioService = new LocalAudioService()
+export const localAudioService = new LocalAudioService({
+  preserveAssets: config.roomPersistence.preserveLocalAudio,
+})
 
 export function localAudioErrorPayload(error: unknown): { code: string; message: string } {
   const code = error instanceof Error ? error.message : ''

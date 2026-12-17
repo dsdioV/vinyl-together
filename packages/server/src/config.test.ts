@@ -168,3 +168,68 @@ describe('TENCENT_FORCE_RELAY validation', () => {
     await expect(loadConfig()).rejects.toThrow()
   })
 })
+
+describe('room persistence environment validation', () => {
+  it('defaults DATA_DIR and enables room + local-audio persistence', async () => {
+    vi.stubEnv('NODE_ENV', 'development')
+    delete process.env.IDENTITY_SECRET
+    delete process.env.DATA_DIR
+    delete process.env.LOCAL_AUDIO_DATA_DIR
+
+    const { config } = await loadConfig()
+    const expectedDataDir = resolve(process.cwd(), 'data')
+    expect(config.dataDir).toBe(expectedDataDir)
+    expect(config.roomPersistence).toEqual({
+      enabled: true,
+      debounceMs: 1500,
+      snapshotPath: join(expectedDataDir, 'rooms-snapshot.json'),
+      preserveLocalAudio: true,
+    })
+    expect(config.localAudio.dataDir).toBe(join(expectedDataDir, 'local-audio'))
+  })
+
+  it('derives snapshotPath and default localAudio.dataDir from custom DATA_DIR', async () => {
+    vi.stubEnv('NODE_ENV', 'development')
+    delete process.env.IDENTITY_SECRET
+    delete process.env.LOCAL_AUDIO_DATA_DIR
+    const customRoot = join(parse(process.cwd()).root, 'vinyl-data')
+    vi.stubEnv('DATA_DIR', customRoot)
+
+    const { config } = await loadConfig()
+    expect(config.dataDir).toBe(customRoot)
+    expect(config.roomPersistence.snapshotPath).toBe(join(customRoot, 'rooms-snapshot.json'))
+    expect(config.localAudio.dataDir).toBe(join(customRoot, 'local-audio'))
+  })
+
+  it('disables preserveLocalAudio automatically when ROOM_PERSISTENCE_ENABLED is false', async () => {
+    vi.stubEnv('NODE_ENV', 'development')
+    delete process.env.IDENTITY_SECRET
+    vi.stubEnv('ROOM_PERSISTENCE_ENABLED', 'false')
+    vi.stubEnv('LOCAL_AUDIO_PERSISTENCE_ENABLED', 'true')
+
+    const { config } = await loadConfig()
+    expect(config.roomPersistence.enabled).toBe(false)
+    expect(config.roomPersistence.preserveLocalAudio).toBe(false)
+  })
+
+  it('allows disabling only local-audio persistence while keeping room snapshots enabled', async () => {
+    vi.stubEnv('NODE_ENV', 'development')
+    delete process.env.IDENTITY_SECRET
+    vi.stubEnv('ROOM_PERSISTENCE_ENABLED', 'true')
+    vi.stubEnv('LOCAL_AUDIO_PERSISTENCE_ENABLED', '0')
+    vi.stubEnv('ROOM_PERSISTENCE_DEBOUNCE_MS', '500')
+
+    const { config } = await loadConfig()
+    expect(config.roomPersistence.enabled).toBe(true)
+    expect(config.roomPersistence.preserveLocalAudio).toBe(false)
+    expect(config.roomPersistence.debounceMs).toBe(500)
+  })
+
+  it.each(['.', '..'])('rejects unsafe DATA_DIR %s', async (dataDir) => {
+    vi.stubEnv('NODE_ENV', 'development')
+    delete process.env.IDENTITY_SECRET
+    vi.stubEnv('DATA_DIR', dataDir)
+
+    await expect(loadConfig()).rejects.toThrow('DATA_DIR must be a dedicated directory')
+  })
+})

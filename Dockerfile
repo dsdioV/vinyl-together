@@ -45,5 +45,6 @@ COPY --from=build /app/packages/shared/dist packages/shared/dist
 RUN sed -i 's|./src/index.ts|./dist/index.js|g' packages/shared/package.json
 
 EXPOSE 3001
+VOLUME ["/app/data"]
 ENV NODE_ENV=production
 CMD ["node", "packages/server/dist/index.js"]

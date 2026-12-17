@@ -18,6 +18,7 @@ import roomRoutes from './routes/rooms.js'
 import localAudioRoutes from './routes/localAudio.js'
 import { clearAllTimers } from './services/roomLifecycleService.js'
 import { localAudioService } from './services/localAudioService.js'
+import { roomPersistenceService } from './services/roomPersistenceService.js'
 import { ensureNeteaseApiReady } from './services/neteaseApiBootstrap.js'
 import { startPlaybackWatchdog, stopPlaybackWatchdog } from './services/playbackWatchdog.js'
 import { musicRelayService } from './services/musicRelayService.js'
@@ -126,6 +127,7 @@ httpServer.on('error', (err: NodeJS.ErrnoException) => {
 })
 
 await localAudioService.initialize()
+await roomPersistenceService.load(io)
 await ensureNeteaseApiReady()
 
 httpServer.listen(config.port, () => {
@@ -156,6 +158,15 @@ async function shutdown(signal: string) {
   }, 10_000)
   let exitCode = 0
   try {
+    // Flush room state BEFORE closing sockets or localAudioService so disconnect
+    // handlers triggered by io.close() cannot clear room.users / overwrite emptySince.
+    try {
+      await roomPersistenceService.shutdown()
+    } catch (persistErr) {
+      exitCode = 1
+      logger.error('Room persistence final flush failed during shutdown', persistErr)
+    }
+
     const httpClosed = new Promise<void>((resolve) => {
       httpServer.close((error) => {
         if (error && (error as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') {

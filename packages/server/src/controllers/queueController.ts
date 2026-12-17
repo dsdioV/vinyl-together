@@ -22,6 +22,7 @@ import { checkSocketRateLimit } from '../middleware/socketRateLimiter.js'
 import * as chatService from '../services/chatService.js'
 import * as playerService from '../services/playerService.js'
 import * as queueService from '../services/queueService.js'
+import { notifyRoomStateDirty } from '../services/roomPersistenceNotifier.js'
 import { localAudioService } from '../services/localAudioService.js'
 import { roomRepo } from '../repositories/roomRepository.js'
 import { toDefaultQueueRef } from '../utils/defaultQueueRef.js'
@@ -309,6 +310,7 @@ export function registerQueueController(io: TypedServer, socket: TypedSocket) {
 
       const ref = toDefaultQueueRef(track)
       ctx.room.defaultQueue.push(ref)
+      notifyRoomStateDirty()
       broadcastDefaultQueueDelta(ctx.roomId, { type: 'add', tracks: [ref] })
 
       const msg = chatService.createSystemMessage(
@@ -383,6 +385,7 @@ export function registerQueueController(io: TypedServer, socket: TypedSocket) {
       const refs = tracks.map(toDefaultQueueRef)
 
       ctx.room.defaultQueue.push(...refs)
+      notifyRoomStateDirty()
       broadcastDefaultQueueDelta(ctx.roomId, { type: 'add', tracks: refs })
 
       const msg = chatService.createSystemMessage(
@@ -467,6 +470,7 @@ export function registerQueueController(io: TypedServer, socket: TypedSocket) {
       // 存档恢复发生在容器启动/registry 清空之后。把引用携带的可信（schema 已校验）
       // mediaMid 写回注册表，让随后解析默认列表条目时无需再次依赖进程内缓存。
       musicProvider.registerRefMediaMids(accepted)
+      notifyRoomStateDirty()
       broadcastDefaultQueueDelta(ctx.roomId, { type: 'add', tracks: accepted })
 
       const msg = chatService.createSystemMessage(
@@ -494,7 +498,9 @@ export function registerQueueController(io: TypedServer, socket: TypedSocket) {
       }
       const { trackId } = parsed.data
 
+      const prevLength = ctx.room.defaultQueue.length
       ctx.room.defaultQueue = ctx.room.defaultQueue.filter((t) => t.id !== trackId)
+      if (ctx.room.defaultQueue.length !== prevLength) notifyRoomStateDirty()
       broadcastDefaultQueueDelta(ctx.roomId, { type: 'remove', trackIds: [trackId] })
 
       logger.info(`Default queue remove`, { roomId: ctx.roomId })
@@ -538,6 +544,7 @@ export function registerQueueController(io: TypedServer, socket: TypedSocket) {
       if (!ctx.room.trackLikeTimestamps.has(trackId)) {
         ctx.room.trackLikeTimestamps.set(trackId, Date.now())
       }
+      notifyRoomStateDirty()
 
       // Broadcast updated likes to all room members
       _broadcastLikes(io, ctx.roomId, ctx.room)
@@ -566,6 +573,7 @@ export function registerQueueController(io: TypedServer, socket: TypedSocket) {
         ctx.room.trackLikes.delete(trackId)
         ctx.room.trackLikeTimestamps.delete(trackId)
       }
+      notifyRoomStateDirty()
 
       // Broadcast updated likes
       _broadcastLikes(io, ctx.roomId, ctx.room)
