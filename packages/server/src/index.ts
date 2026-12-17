@@ -9,6 +9,7 @@ import { Server } from 'socket.io'
 import { config } from './config.js'
 import { initializeSocket } from './controllers/index.js'
 import { identityHttpMiddleware } from './middleware/identityHttp.js'
+import { attachPollingDuplicateGuard } from './middleware/pollingDuplicateGuard.js'
 import { attachSocketIdentity } from './middleware/socketIdentity.js'
 import type { SocketData } from './middleware/types.js'
 import authRoutes from './routes/auth.js'
@@ -106,6 +107,7 @@ const io = new Server<ClientToServerEvents, ServerToClientEvents, Record<string,
   transports: ['websocket', 'polling'],
 })
 
+attachPollingDuplicateGuard(io)
 attachSocketIdentity(io)
 localAudioService.setIo(io)
 musicRelayService.setIo(io)
