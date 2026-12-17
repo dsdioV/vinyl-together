@@ -596,34 +596,26 @@ async function _playTrackInRoom(io: TypedServer, roomId: string, track: Track): 
  * 预取专用：在「模拟移除当前曲目后」的队列视图上，复刻真实播放的选曲逻辑。
  *
  * 逻辑必须与 playNextTrackInRoom 内部保持一致，否则预取到的不是真正会播的那首：
- * - like 模式（songLikes + autoRemovePlayed，房间默认开启）：按「点赞数 desc →
- *   最早点赞 asc → 队列原序」选出最高优先的一条，**与队列顺序无关**。
+ * - priority 模式（autoRemovePlayed 开启且 roundRobin 或 songLikes 开启）：
+ *   与真实切歌共用 queueService.orderQueueTracksForRoom（同一份共享纯函数）。
+ *   轮流点歌时，真实切歌会先把当前曲目点歌人写入 lastPlayedRequester，
+ *   因此这里用浅拷贝房间模拟该字段后再排序取第一首。
  * - 其他模式：当前曲目在原队列中的下一条（sequential 到末尾返回 null）。
  *
  * 注意入参 simulatedQueue 已移除当前曲目，因此 index 语义要相应调整。
+ * 仅导出给预取回归测试（playerService.prefetch.test.ts），生产调用方只有 prefetchNextTrack。
  */
-function pickUpcomingTrack(room: RoomData, simulatedQueue: Track[]): Track | null {
+export function pickUpcomingTrack(room: RoomData, simulatedQueue: Track[]): Track | null {
   if (simulatedQueue.length === 0) return null
 
-  if (room.songLikes && room.autoRemovePlayed) {
-    // 与 queueService.getNextTrackByLikes 的排序规则一致
-    const annotated = simulatedQueue.map((t) => ({
-      track: t,
-      likes: room.trackLikes.get(t.id)?.size ?? 0,
-      lastLikeAt: room.trackLikeTimestamps.get(t.id) ?? Infinity,
-      originalIndex: simulatedQueue.indexOf(t),
-    }))
-    annotated.sort((a, b) => {
-      if (b.likes !== a.likes) return b.likes - a.likes
-      const tsDiff = a.lastLikeAt - b.lastLikeAt
-      if (tsDiff !== 0) return tsDiff
-      return a.originalIndex - b.originalIndex
-    })
-    // shuffle 模式下真实行为是在最高赞组里随机挑，预取退化为该组第一个（有覆盖概率）
-    return annotated[0]?.track ?? null
+  if (room.autoRemovePlayed && (room.roundRobin || room.songLikes)) {
+    // 模拟真实切歌：先把当前曲目点歌人 trim 后写入 lastPlayedRequester（缺失则保留原值）。
+    const finishedRequester = room.currentTrack?.requestedBy?.trim()
+    const simulatedRoom = finishedRequester ? { ...room, lastPlayedRequester: finishedRequester } : room
+    return queueService.orderQueueTracksForRoom(simulatedRoom, simulatedQueue)[0] ?? null
   }
 
-  // 非 like 模式：模拟队列已移除当前曲目，原本的「下一条」现在位于同一位置。
+  // 非 priority 模式：模拟队列已移除当前曲目，原本的「下一条」现在位于同一位置。
   // 无法确定原 index 时保守取队首（loop-all 下即为下一首）。
   const physicalIndex = room.queue.findIndex((t) => t.id === room.currentTrack?.id)
   if (physicalIndex >= 0) {
@@ -642,13 +634,12 @@ function prefetchNextTrack(roomId: string): void {
   if (!room || !room.currentTrack) return
 
   // ⚠️ 必须复用「真实的选曲逻辑」，不能自己按队列顺序猜：
-  // 房间默认开启 like 模式（songLikes + autoRemovePlayed），此时下一首由
-  // getNextTrackByLikes() 按点赞数选出，**与队列顺序无关**。
-  // 之前用 getNextTrack() 时，它在 like 模式下会返回「点赞最高的那首」，
-  // 而当前曲目往往就是点赞最高/队首，于是预取到了当前曲目自己
+  // priority 模式（roundRobin 或 songLikes 开启，且 autoRemovePlayed 开启）
+  // 由 queueService 按共享排序选出，可能与队列物理顺序不同。
+  // 早期预取实现自行按顺序猜下一首，在点赞模式下会预取到当前曲目自己
   // （生产日志实证：Playing: 童年 → Prefetched: 童年），切歌依然要现解析。
   //
-  // 另外：like 模式下当前曲目播放完会自动移出队列，因此这里先模拟「移除当前曲目」，
+  // 当前曲目在 priority 模式下会随切歌自动移出队列，因此这里先模拟「移除当前曲目」，
   // 再在同一份队列视图上调用选曲函数，保证预取目标 == 真正会播的那一首。
   const current = room.currentTrack
   const willAutoRemove = room.autoRemovePlayed && room.queue.some((t) => t.id === current.id)
@@ -899,14 +890,22 @@ async function _executePlayNext(
     io.to(roomId).emit(EVENTS.QUEUE_UPDATED, { type: 'remove', trackIds: [currentTrack.id] })
   }
 
-  // In like mode, bypass index-based selection and pick by popularity.
+  // 记录刚播完歌曲的点歌人，供轮流点歌决定下一轮起点。
+  // trim 后为空视为缺失，保留原值。
+  const finishedRequester = currentTrack?.requestedBy?.trim()
+  if (finishedRequester) {
+    room.lastPlayedRequester = finishedRequester
+  }
+
+  // Priority mode (round-robin or like priority) bypasses index-based selection.
   // Otherwise compute next track index using the OLD current index, but
   // on the (possibly shorter) queue.  When the track at oldCurrentIndex
   // was removed, the element that was at oldCurrentIndex+1 is now at
   // oldCurrentIndex — so the "next" is exactly oldCurrentIndex.
+  const usePriority = room.autoRemovePlayed && (room.roundRobin || room.songLikes)
   let nextTrack: Track | null = null
-  if (room.songLikes && room.autoRemovePlayed) {
-    nextTrack = queueService.getNextTrackByLikes(roomId, playMode)
+  if (usePriority) {
+    nextTrack = queueService.getNextTrackByPriority(roomId, playMode)
   } else {
     const previousRemoved = Boolean(options?.currentAlreadyRemoved || autoRemoved)
     const nextIndex = queueService.computeNextIndex(roomId, playMode, oldCurrentIndex, previousRemoved)
@@ -935,10 +934,14 @@ async function _executePlayNext(
 
   const success = await _playTrackInRoom(io, roomId, nextTrack)
   if (!success) {
-    // After a failed play, re-compute fallback normally (currentTrack is
-    // already set to the failed track by _playTrackInRoom; skipDebounce
+    // After a failed play, re-compute fallback normally (skipDebounce
     // not needed since it was already cleared by the first call).
-    const fallbackTrack = queueService.getNextTrack(roomId, playMode)
+    // Priority mode must exclude the just-failed track: it may still sit in the
+    // ordered view (for example when it was not auto-removed), which would pick
+    // the same dead track again. Non-priority keeps the legacy fallback.
+    const fallbackTrack = usePriority
+      ? queueService.getNextTrackByPriority(roomId, playMode, nextTrack.id)
+      : queueService.getNextTrack(roomId, playMode)
     if (fallbackTrack && (await _playTrackInRoom(io, roomId, fallbackTrack))) return
     // A pending-delete local asset may have been the only loop-one/loop-all
     // candidate. Once both the candidate and fallback are unavailable, clear

@@ -8,7 +8,7 @@ import { filterQueueTracks } from '@/lib/queueFilter'
 import { usePlayerStore } from '@/stores/playerStore'
 import { useRoomStore } from '@/stores/roomStore'
 import { useSocketContext } from '@/providers/SocketProvider'
-import type { Track } from '@music-together/shared'
+import { orderQueueForPlayback, type Track } from '@music-together/shared'
 import { EVENTS } from '@music-together/shared'
 import { useHasHover } from '@/hooks/useHasHover'
 import { useIsMobile } from '@/hooks/useIsMobile'
@@ -24,6 +24,7 @@ import {
   ListX,
   Music,
   Play,
+  Repeat2,
   Search,
   Trash2,
   User,
@@ -36,6 +37,7 @@ import { storage } from '@/lib/storage'
 
 const EMPTY_QUEUE: Track[] = []
 const EMPTY_LIKES: Record<string, string[]> = {}
+const EMPTY_LIKE_TIMESTAMPS: Record<string, number> = {}
 
 const SOURCE_STYLE: Record<MusicSource, { label: string; className: string }> = {
   netease: { label: '网易', className: 'text-white bg-red-500 ring-red-600/50' },
@@ -58,7 +60,10 @@ export function QueueDrawer({ open, onOpenChange, onRemoveFromQueue, onReorderQu
   const queue = useRoomStore((s) => s.room?.queue ?? EMPTY_QUEUE)
   const currentTrack = usePlayerStore((s) => s.currentTrack)
   const trackLikes = useRoomStore((s) => s.room?.trackLikes ?? EMPTY_LIKES)
+  const trackLikeTimestamps = useRoomStore((s) => s.room?.trackLikeTimestamps ?? EMPTY_LIKE_TIMESTAMPS)
   const songLikes = useRoomStore((s) => s.room?.songLikes ?? false)
+  const roundRobin = useRoomStore((s) => s.room?.roundRobin ?? false)
+  const lastPlayedRequester = useRoomStore((s) => s.room?.lastPlayedRequester)
   const myId = storage.getUserId()
   const { socket } = useSocketContext()
   const isMobile = useIsMobile() // layout: Drawer direction, height
@@ -85,21 +90,42 @@ export function QueueDrawer({ open, onOpenChange, onRemoveFromQueue, onReorderQu
   }, [songLikes])
 
   const displayQueue = useMemo<Track[]>(() => {
-    const sorted =
-      !songLikes || !sortByLikes
-        ? queue
-        : [...queue].sort((a, b) => {
-            // Current track always first
-            if (a.id === currentTrack?.id) return -1
-            if (b.id === currentTrack?.id) return 1
-            // Then sort by likes desc → queue index asc
-            const aLikes = trackLikes[a.id]?.length ?? 0
-            const bLikes = trackLikes[b.id]?.length ?? 0
-            if (bLikes !== aLikes) return bLikes - aLikes
-            return queue.indexOf(a) - queue.indexOf(b)
+    const currentId = currentTrack?.id
+    const currentInQueue = currentId ? queue.find((t) => t.id === currentId) : undefined
+    const rest = currentInQueue ? queue.filter((t) => t.id !== currentId) : queue
+    // 真实切到下一首前会把当前曲目的点歌人记为「刚播完」；预览同样模拟这一步，
+    // 缺失时保留房间已有的 lastPlayedRequester（与 YouTube 预取、真实切歌一致）。
+    const finishedRequester = currentTrack?.requestedBy?.trim()
+    const upcomingLastPlayedRequester = finishedRequester || lastPlayedRequester
+    // 轮流点歌始终用共享纯函数（与真实切歌/预取同源）；关闭时保留旧的赞序切换行为。
+    const orderedRest =
+      roundRobin || (songLikes && sortByLikes)
+        ? orderQueueForPlayback(rest, {
+            roundRobin,
+            songLikes,
+            lastPlayedRequester: upcomingLastPlayedRequester,
+            getLikeInfo: (trackId) => {
+              const likes = trackLikes[trackId]
+              const likedAt = trackLikeTimestamps[trackId]
+              if (likes === undefined && likedAt === undefined) return undefined
+              return { count: likes?.length ?? 0, likedAt }
+            },
           })
+        : rest
+    const sorted = currentInQueue ? [currentInQueue, ...orderedRest] : orderedRest
     return filterQueueTracks(sorted, queueSearchQuery)
-  }, [songLikes, sortByLikes, queue, trackLikes, currentTrack?.id, queueSearchQuery])
+  }, [
+    roundRobin,
+    songLikes,
+    sortByLikes,
+    lastPlayedRequester,
+    queue,
+    trackLikes,
+    trackLikeTimestamps,
+    currentTrack?.id,
+    currentTrack?.requestedBy,
+    queueSearchQuery,
+  ])
 
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
   const virtualizer = useVirtualizer({
@@ -241,20 +267,27 @@ export function QueueDrawer({ open, onOpenChange, onRemoveFromQueue, onReorderQu
               播放列表 (
               {queueSearchQuery.trim() ? `${displayQueue.length}/${queue.length}` : queue.length})
             </DrawerTitle>
-            {songLikes && (
-              <button
-                type="button"
-                onClick={() => setSortByLikes((v) => !v)}
-                className={cn(
-                  'flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors',
-                  sortByLikes
-                    ? 'bg-primary/10 text-primary hover:bg-primary/20'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Heart className="h-3 w-3" fill={sortByLikes ? 'currentColor' : 'none'} />
-                {sortByLikes ? '赞序' : '队列'}
-              </button>
+            {roundRobin ? (
+              <span className="flex shrink-0 items-center gap-1 rounded-md bg-primary/10 px-2 py-1 text-xs font-medium text-primary">
+                <Repeat2 className="h-3 w-3" />
+                {songLikes ? '轮流点歌 · 点赞优先' : '轮流点歌'}
+              </span>
+            ) : (
+              songLikes && (
+                <button
+                  type="button"
+                  onClick={() => setSortByLikes((v) => !v)}
+                  className={cn(
+                    'flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors',
+                    sortByLikes
+                      ? 'bg-primary/10 text-primary hover:bg-primary/20'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <Heart className="h-3 w-3" fill={sortByLikes ? 'currentColor' : 'none'} />
+                  {sortByLikes ? '赞序' : '队列'}
+                </button>
+              )
             )}
             <div className="flex items-center gap-1">
               {canRemove && queue.length > 0 && (

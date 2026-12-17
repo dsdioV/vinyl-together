@@ -120,6 +120,14 @@ describe('roomSettingsSchema maxQueueSize', () => {
   })
 })
 
+describe('roomSettingsSchema roundRobin', () => {
+  it.each([true, false])('accepts roundRobin=%s', (roundRobin) => {
+    const result = roomSettingsSchema.safeParse({ roundRobin })
+    expect(result.success).toBe(true)
+    if (result.success) expect(result.data.roundRobin).toBe(roundRobin)
+  })
+})
+
 describe('queueReorderSchema', () => {
   it('accepts a complete 8192-track queue order', () => {
     const trackIds = Array.from({ length: LIMITS.QUEUE_MAX_SIZE_MAX }, (_, index) => `track-${index}`)

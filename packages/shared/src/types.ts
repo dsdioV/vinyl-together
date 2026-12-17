@@ -260,6 +260,12 @@ export interface RoomState {
   autoRemovePlayed: boolean
   /** 点赞模式（房主开关，需 autoRemovePlayed 开启，默认开启） */
   songLikes: boolean
+  /** 轮流点歌（房主/管理员开关，需 autoRemovePlayed 开启，默认关闭） */
+  roundRobin: boolean
+  /** 刚播完歌曲的点歌人昵称（用于轮流点歌的轮转起点） */
+  lastPlayedRequester?: string
+  /** 点赞时间戳（最早点赞时间）：trackId → 时间戳 ms */
+  trackLikeTimestamps?: Record<string, number>
   /** 房间持久化：开启后即使无人也不会被自动删除 */
   persistent: boolean
   /** 持久化房间的 TTL（小时），0 = 永不清除，上限 168 小时 */

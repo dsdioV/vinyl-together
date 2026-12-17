@@ -534,7 +534,10 @@ export function registerQueueController(io: TypedServer, socket: TypedSocket) {
       if (likeSet.has(ctx.user.id)) return
 
       likeSet.add(ctx.user.id)
-      ctx.room.trackLikeTimestamps.set(trackId, Date.now())
+      // 记录最早点赞时间：已有点赞的曲目保留首个时间戳，仅取消到无人点赞后才清空
+      if (!ctx.room.trackLikeTimestamps.has(trackId)) {
+        ctx.room.trackLikeTimestamps.set(trackId, Date.now())
+      }
 
       // Broadcast updated likes to all room members
       _broadcastLikes(io, ctx.roomId, ctx.room)
@@ -572,11 +575,18 @@ export function registerQueueController(io: TypedServer, socket: TypedSocket) {
   )
 }
 
-/** Serialize trackLikes Map → Record and broadcast to the room */
-function _broadcastLikes(io: TypedServer, roomId: string, room: { trackLikes: Map<string, Set<string>> }): void {
+/** Serialize trackLikes / trackLikeTimestamps Maps → Records and broadcast to the room */
+function _broadcastLikes(
+  io: TypedServer,
+  roomId: string,
+  room: { trackLikes: Map<string, Set<string>>; trackLikeTimestamps: Map<string, number> },
+): void {
   const trackLikes: Record<string, string[]> = {}
   for (const [trackId, userIds] of room.trackLikes) {
     trackLikes[trackId] = Array.from(userIds)
   }
-  io.to(roomId).emit(EVENTS.QUEUE_LIKES_UPDATED, { trackLikes })
+  io.to(roomId).emit(EVENTS.QUEUE_LIKES_UPDATED, {
+    trackLikes,
+    trackLikeTimestamps: Object.fromEntries(room.trackLikeTimestamps),
+  })
 }

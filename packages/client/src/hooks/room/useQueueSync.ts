@@ -23,7 +23,14 @@ export function useQueueSync() {
           break
         case 'remove': {
           const removeSet = new Set(delta.trackIds)
-          useRoomStore.getState().updateRoom({ queue: queue.filter((t) => !removeSet.has(t.id)) })
+          // 当前曲目被移出即真实切歌已经开始：服务端会先把它的点歌人记为
+          // lastPlayedRequester 再选下一首，这里同步镜像以便队列预览轮转一致。
+          const finished = room.currentTrack && removeSet.has(room.currentTrack.id)
+          const finishedRequester = finished ? room.currentTrack?.requestedBy?.trim() : ''
+          useRoomStore.getState().updateRoom({
+            queue: queue.filter((t) => !removeSet.has(t.id)),
+            ...(finishedRequester ? { lastPlayedRequester: finishedRequester } : {}),
+          })
           break
         }
         case 'replace':
@@ -75,10 +82,16 @@ export function useQueueSync() {
       }
     }
 
-    const onLikesUpdated = (data: { trackLikes: Record<string, string[]> }) => {
+    const onLikesUpdated = (data: {
+      trackLikes: Record<string, string[]>
+      trackLikeTimestamps?: Record<string, number>
+    }) => {
       const room = useRoomStore.getState().room
       if (room) {
-        useRoomStore.getState().updateRoom({ trackLikes: data.trackLikes })
+        useRoomStore.getState().updateRoom({
+          trackLikes: data.trackLikes,
+          ...(data.trackLikeTimestamps !== undefined ? { trackLikeTimestamps: data.trackLikeTimestamps } : {}),
+        })
       }
     }
 

@@ -1,6 +1,7 @@
-import type { PlayMode, Track } from '@music-together/shared'
-import { LIMITS } from '@music-together/shared'
+import type { PlayMode, QueueOrderLikeInfo, Track } from '@music-together/shared'
+import { LIMITS, orderQueueForPlayback } from '@music-together/shared'
 import { roomRepo } from '../repositories/roomRepository.js'
+import type { RoomData } from '../repositories/types.js'
 
 function getQueueMaxSize(configuredMaxSize?: number): number {
   return Math.min(configuredMaxSize ?? LIMITS.QUEUE_MAX_SIZE, LIMITS.QUEUE_MAX_SIZE_MAX)
@@ -148,56 +149,86 @@ export function computeNextIndex(roomId: string, playMode: PlayMode, prevIndex: 
   }
 }
 
+function getLikeInfo(room: RoomData, trackId: string): QueueOrderLikeInfo | undefined {
+  const likes = room.trackLikes.get(trackId)
+  const likedAt = room.trackLikeTimestamps.get(trackId)
+  if (!likes && likedAt === undefined) return undefined
+  return { count: likes?.size ?? 0, likedAt }
+}
+
 /**
- * Like-mode selector: pick the next track by popularity.
+ * Order a room's queue for playback with the shared pure ordering function.
  *
- * Sorts remaining queue tracks by:
- *  1. Like count (descending)
- *  2. Last-like timestamp (ascending — earlier liked = higher priority)
- *  3. Original queue order (final deterministic tiebreaker)
- *
- * For shuffle mode, randomly picks within the highest-like group.
- * For all other modes, returns the highest-ranked track.
+ * Round-robin and like-priority only take effect while auto-remove is on:
+ * without it the played track stays in the queue and would be picked again.
  */
+export function orderQueueTracksForRoom(room: RoomData, tracks: readonly Track[]): Track[] {
+  return orderQueueForPlayback(tracks, {
+    roundRobin: room.roundRobin && room.autoRemovePlayed,
+    songLikes: room.songLikes && room.autoRemovePlayed,
+    lastPlayedRequester: room.lastPlayedRequester,
+    getLikeInfo: (trackId) => getLikeInfo(room, trackId),
+  })
+}
+
+/** Legacy like-only ordering (shuffle keeps its random pick inside the top-like group). */
 export function getNextTrackByLikes(roomId: string, playMode?: PlayMode): Track | null {
   const room = roomRepo.get(roomId)
   if (!room || room.queue.length === 0) return null
 
   const mode = playMode ?? room.playMode ?? 'sequential'
-
-  // Annotate each track with like count and last-like timestamp
-  const annotated = room.queue.map((t) => ({
-    track: t,
-    likes: room.trackLikes.get(t.id)?.size ?? 0,
-    lastLikeAt: room.trackLikeTimestamps.get(t.id) ?? Infinity,
-    originalIndex: room.queue.indexOf(t),
-  }))
-
-  // Sort: likes desc → lastLikeAt asc → originalIndex asc
-  annotated.sort((a, b) => {
-    if (b.likes !== a.likes) return b.likes - a.likes
-    const tsDiff = a.lastLikeAt - b.lastLikeAt
-    if (tsDiff !== 0) return tsDiff
-    return a.originalIndex - b.originalIndex
+  const ordered = orderQueueForPlayback(room.queue, {
+    roundRobin: false,
+    songLikes: true,
+    getLikeInfo: (trackId) => getLikeInfo(room, trackId),
   })
 
   if (mode === 'shuffle') {
-    // Randomly pick within the highest-like group
-    const maxLikes = annotated[0]?.likes ?? 0
-    const topGroup = annotated.filter((t) => t.likes === maxLikes)
-    const picked = topGroup[Math.floor(Math.random() * topGroup.length)]
-    return picked?.track ?? null
+    const maxLikes = room.queue.reduce((max, t) => Math.max(max, room.trackLikes.get(t.id)?.size ?? 0), 0)
+    const topGroup = ordered.filter((t) => (room.trackLikes.get(t.id)?.size ?? 0) === maxLikes)
+    return topGroup[Math.floor(Math.random() * topGroup.length)] ?? null
   }
 
-  // sequential / loop-all / loop-one: return the top-ranked track
-  return annotated[0]?.track ?? null
+  return ordered[0] ?? null
+}
+
+/**
+ * Priority selection for like mode and round-robin mode.
+ *
+ * - Round-robin on: deterministic order from the shared pure function
+ *   (round → likes → earliest like → rotation → queue order). Shuffle never
+ *   randomizes a round-robin pick.
+ * - Legacy like mode (round-robin off): likes desc → earliest like → queue
+ *   order; shuffle still randomly picks within the highest-like group.
+ * - `excludeTrackId` skips a just-failed candidate during fallback.
+ */
+export function getNextTrackByPriority(roomId: string, playMode?: PlayMode, excludeTrackId?: string): Track | null {
+  const room = roomRepo.get(roomId)
+  if (!room) return null
+
+  const candidates = excludeTrackId ? room.queue.filter((t) => t.id !== excludeTrackId) : room.queue
+  if (candidates.length === 0) return null
+
+  const mode = playMode ?? room.playMode ?? 'sequential'
+  const roundRobin = room.roundRobin && room.autoRemovePlayed
+  const ordered = orderQueueTracksForRoom(room, candidates)
+
+  if (!roundRobin && room.songLikes && room.autoRemovePlayed && mode === 'shuffle') {
+    // Legacy like mode keeps its random pick within the highest-like group.
+    const maxLikes = candidates.reduce((max, t) => Math.max(max, room.trackLikes.get(t.id)?.size ?? 0), 0)
+    const topGroup = ordered.filter((t) => (room.trackLikes.get(t.id)?.size ?? 0) === maxLikes)
+    return topGroup[Math.floor(Math.random() * topGroup.length)] ?? null
+  }
+
+  return ordered[0] ?? null
 }
 
 /**
  * Get the next track based on the play mode.
  *
- * When like mode is active (songLikes + autoRemovePlayed), delegates to
- * getNextTrackByLikes() which overrides the normal play-mode behavior.
+ * When priority mode is active (autoRemovePlayed on, and either roundRobin or
+ * songLikes on), delegates to getNextTrackByPriority() which overrides the
+ * normal play-mode behavior.
  *
  * - sequential: next in queue; null at end
  * - loop-all:   next in queue; wraps to first at end
@@ -208,9 +239,9 @@ export function getNextTrack(roomId: string, playMode?: PlayMode): Track | null 
   const room = roomRepo.get(roomId)
   if (!room || room.queue.length === 0) return null
 
-  // Like mode overrides normal play-mode selection
-  if (room.songLikes && room.autoRemovePlayed) {
-    return getNextTrackByLikes(roomId, playMode)
+  // Priority mode overrides normal play-mode selection
+  if (room.autoRemovePlayed && (room.roundRobin || room.songLikes)) {
+    return getNextTrackByPriority(roomId, playMode)
   }
 
   const mode = playMode ?? room.playMode ?? 'sequential'

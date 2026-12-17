@@ -55,6 +55,7 @@ function mountRoom(track: Track, playMode: RoomData['playMode']): RoomData {
     playMode,
     autoRemovePlayed: false,
     songLikes: false,
+    roundRobin: false,
     persistent: false,
     persistentTtlHours: 0,
     trackLikes: new Map(),

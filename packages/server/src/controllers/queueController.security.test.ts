@@ -91,6 +91,7 @@ function makeRoom(user: User, defaultQueue: DefaultQueueTrackRef[] = [], queue: 
     playMode: 'sequential',
     autoRemovePlayed: true,
     songLikes: false,
+    roundRobin: false,
     persistent: false,
     persistentTtlHours: 0,
     trackLikes: new Map(),

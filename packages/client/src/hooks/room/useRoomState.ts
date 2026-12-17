@@ -63,6 +63,7 @@ export function useRoomState() {
       audioQuality: AudioQuality
       autoRemovePlayed?: boolean
       songLikes?: boolean
+      roundRobin?: boolean
       voteThreshold?: number
       maxQueueSize: number
     }) => {

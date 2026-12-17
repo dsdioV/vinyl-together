@@ -80,6 +80,7 @@ export function createRoom(
     queue: [],
     defaultQueue: [],
     songLikes: true,
+    roundRobin: false,
     persistent,
     persistentTtlHours,
     trackLikes: new Map(),
@@ -218,6 +219,7 @@ export function updateSettings(
     audioQuality?: AudioQuality
     autoRemovePlayed?: boolean
     songLikes?: boolean
+    roundRobin?: boolean
     voteThreshold?: number
     maxQueueSize?: number
   },
@@ -248,6 +250,16 @@ export function updateSettings(
 
   if (settings.songLikes !== undefined) {
     room.songLikes = settings.songLikes
+  }
+
+  if (settings.roundRobin !== undefined) {
+    room.roundRobin = settings.roundRobin
+  }
+
+  // 不变量：轮流点歌依赖「播完自动移出」把已播曲目移出队列，关闭自动移出时强制关闭，
+  // 即使调用方在同一请求中同时传入 autoRemovePlayed=false 与 roundRobin=true。
+  if (!room.autoRemovePlayed) {
+    room.roundRobin = false
   }
 
   if (settings.voteThreshold !== undefined) {

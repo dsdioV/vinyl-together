@@ -30,6 +30,7 @@ function makeRoom(roomId: string, users: User[]): RoomData {
     playMode: 'sequential',
     autoRemovePlayed: false,
     songLikes: false,
+    roundRobin: false,
     persistent: false,
     persistentTtlHours: 0,
     trackLikes: new Map(),

@@ -47,6 +47,7 @@ export function useRoom() {
       audioQuality?: import('@music-together/shared').AudioQuality
       autoRemovePlayed?: boolean
       songLikes?: boolean
+      roundRobin?: boolean
       voteThreshold?: number
       maxQueueSize?: number
     }) => {

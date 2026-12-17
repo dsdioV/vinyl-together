@@ -198,7 +198,7 @@ export function registerRoomController(io: TypedServer, socket: TypedSocket) {
   )
 
   // ---- Room settings ----
-  // Owner：全部设置；Admin：仅可切换 autoRemovePlayed；Member：无权限
+  // Owner：全部设置；Admin：仅可切换 autoRemovePlayed / songLikes / roundRobin；Member：无权限
   const withRoomForSettings = createWithRoom(io)
   socket.on(
     EVENTS.ROOM_SETTINGS,
@@ -215,7 +215,7 @@ export function registerRoomController(io: TypedServer, socket: TypedSocket) {
       const isOwner = ctx.user.role === 'owner'
       const isAdmin = ctx.user.role === 'admin'
 
-      // Admin 只能改 autoRemovePlayed / songLikes，且请求中不能含有其他字段
+      // Admin 只能改 autoRemovePlayed / songLikes / roundRobin，且请求中不能含有其他字段
       if (!isOwner && !isAdmin) {
         ctx.socket.emit(EVENTS.ROOM_ERROR, {
           code: ERROR_CODE.NO_PERMISSION,
@@ -224,7 +224,7 @@ export function registerRoomController(io: TypedServer, socket: TypedSocket) {
         return
       }
 
-      // 若非 owner，仅允许 autoRemovePlayed / songLikes / voteThreshold 变更
+      // 若非 owner，仅允许 autoRemovePlayed / songLikes / roundRobin / voteThreshold 变更
       if (!isOwner) {
         const hasRestrictedKeys =
           parsed.data.name !== undefined ||
@@ -249,12 +249,23 @@ export function registerRoomController(io: TypedServer, socket: TypedSocket) {
         return
       }
 
+      // 验证：启用轮流点歌需要生效后仍保持自动移出（同请求开启自动移出也算生效）
+      const effectiveAutoRemovePlayed = parsed.data.autoRemovePlayed ?? ctx.room.autoRemovePlayed
+      if (parsed.data.roundRobin === true && !effectiveAutoRemovePlayed) {
+        ctx.socket.emit(EVENTS.ROOM_ERROR, {
+          code: ERROR_CODE.INVALID_INPUT,
+          message: '启用轮流点歌需要先开启「播完自动移出」',
+        })
+        return
+      }
+
       roomService.updateSettings(ctx.roomId, {
         name: parsed.data.name,
         password: parsed.data.password,
         audioQuality: parsed.data.audioQuality,
         autoRemovePlayed: parsed.data.autoRemovePlayed,
         songLikes: parsed.data.songLikes,
+        roundRobin: parsed.data.roundRobin,
         voteThreshold: parsed.data.voteThreshold,
         maxQueueSize: parsed.data.maxQueueSize,
       })
@@ -269,6 +280,7 @@ export function registerRoomController(io: TypedServer, socket: TypedSocket) {
         audioQuality: updatedRoom.audioQuality,
         autoRemovePlayed: updatedRoom.autoRemovePlayed,
         songLikes: updatedRoom.songLikes,
+        roundRobin: updatedRoom.roundRobin,
         voteThreshold: updatedRoom.voteThreshold,
         maxQueueSize: updatedRoom.maxQueueSize,
       }
@@ -278,6 +290,7 @@ export function registerRoomController(io: TypedServer, socket: TypedSocket) {
         password: updatedRoom.password ?? null,
         autoRemovePlayed: updatedRoom.autoRemovePlayed,
         songLikes: updatedRoom.songLikes,
+        roundRobin: updatedRoom.roundRobin,
         voteThreshold: updatedRoom.voteThreshold,
         maxQueueSize: updatedRoom.maxQueueSize,
       })

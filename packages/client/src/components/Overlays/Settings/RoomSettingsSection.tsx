@@ -43,6 +43,7 @@ interface RoomSettingsSectionProps {
     audioQuality?: AudioQuality
     autoRemovePlayed?: boolean
     songLikes?: boolean
+    roundRobin?: boolean
     voteThreshold?: number
     maxQueueSize?: number
   }) => void
@@ -379,7 +380,7 @@ export function RoomSettingsSection({ onUpdateSettings }: RoomSettingsSectionPro
             <Switch
               checked={room?.autoRemovePlayed ?? false}
               onCheckedChange={(checked) =>
-                onUpdateSettings({ autoRemovePlayed: checked, ...(!checked ? { songLikes: false } : {}) })
+                onUpdateSettings({ autoRemovePlayed: checked, ...(!checked ? { songLikes: false, roundRobin: false } : {}) })
               }
             />
           </SettingRow>
@@ -392,6 +393,21 @@ export function RoomSettingsSection({ onUpdateSettings }: RoomSettingsSectionPro
               checked={room?.songLikes ?? false}
               disabled={!room?.autoRemovePlayed}
               onCheckedChange={(checked) => onUpdateSettings({ songLikes: checked })}
+            />
+          </SettingRow>
+
+          <SettingRow
+            label="轮流点歌"
+            description={
+              room?.autoRemovePlayed
+                ? '开启后按点歌人轮转，每人每轮各播放一首'
+                : '需先开启「播完自动移出」'
+            }
+          >
+            <Switch
+              checked={room?.roundRobin ?? false}
+              disabled={!room?.autoRemovePlayed}
+              onCheckedChange={(checked) => onUpdateSettings({ roundRobin: checked })}
             />
           </SettingRow>
 
@@ -513,7 +529,7 @@ export function RoomSettingsSection({ onUpdateSettings }: RoomSettingsSectionPro
             <Switch
               checked={room?.autoRemovePlayed ?? false}
               onCheckedChange={(checked) =>
-                onUpdateSettings({ autoRemovePlayed: checked, ...(!checked ? { songLikes: false } : {}) })
+                onUpdateSettings({ autoRemovePlayed: checked, ...(!checked ? { songLikes: false, roundRobin: false } : {}) })
               }
             />
           </SettingRow>
@@ -526,6 +542,21 @@ export function RoomSettingsSection({ onUpdateSettings }: RoomSettingsSectionPro
               checked={room?.songLikes ?? false}
               disabled={!room?.autoRemovePlayed}
               onCheckedChange={(checked) => onUpdateSettings({ songLikes: checked })}
+            />
+          </SettingRow>
+
+          <SettingRow
+            label="轮流点歌"
+            description={
+              room?.autoRemovePlayed
+                ? '开启后按点歌人轮转，每人每轮各播放一首'
+                : '需先开启「播完自动移出」'
+            }
+          >
+            <Switch
+              checked={room?.roundRobin ?? false}
+              disabled={!room?.autoRemovePlayed}
+              onCheckedChange={(checked) => onUpdateSettings({ roundRobin: checked })}
             />
           </SettingRow>
 

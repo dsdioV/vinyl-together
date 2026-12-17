@@ -1,125 +1,298 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { PlayMode, Track } from '@music-together/shared'
+import { roomRepo } from '../repositories/roomRepository.js'
+import type { RoomData } from '../repositories/types.js'
+import * as queueService from './queueService.js'
+import { pickUpcomingTrack } from './playerService.js'
 
 /**
  * 预取目标选择的回归测试。
  *
  * 生产事故（已复现）：房间默认开启 like 模式（songLikes + autoRemovePlayed），
- * 此时真实「下一首」由 getNextTrackByLikes 按点赞数选出，**与队列顺序无关**。
- * 早期预取实现调用 queueService.getNextTrack()，在该模式下返回「点赞最高的那首」，
- * 而当前曲目往往就是队首，于是预取到了当前曲目自己：
- *   Playing: 童年 → Prefetched: 童年
- * 结果切歌依然要现解析（6.7s），预取形同虚设。
+ * 此时真实「下一首」由优先排序选出，**与队列顺序无关**。早期预取实现自行按
+ * 顺序猜下一首，预取到了当前曲目自己（Playing: 童年 → Prefetched: 童年），
+ * 切歌依然要现解析。
  *
- * 本测试锁定修复后的规则：预取目标必须与「模拟移除当前曲目后」的真实选曲逻辑一致。
+ * 这里的预取结果来自真实 playerService.pickUpcomingTrack，真实下一首来自真实
+ * queueService（共享纯函数 orderQueueForPlayback），不再复制任何排序实现。
  */
 
-interface FakeTrack {
-  id: string
-  title: string
-  source: string
-  urlId?: string
-  streamUrl?: string
+const createdRoomIds: string[] = []
+let roomSequence = 0
+
+function makeTrack(id: string, requestedBy?: string): Track {
+  return {
+    id,
+    title: `Track ${id}`,
+    artist: ['Test Artist'],
+    album: 'Test Album',
+    duration: 180,
+    cover: '',
+    source: 'youtube',
+    sourceId: `source-${id}`,
+    urlId: `vid-${id}`,
+    ...(requestedBy !== undefined ? { requestedBy } : {}),
+  }
 }
 
-interface FakeRoom {
-  queue: FakeTrack[]
-  currentTrack: FakeTrack | null
-  songLikes: boolean
-  autoRemovePlayed: boolean
-  playMode: string
-  trackLikes: Map<string, Set<string>>
-  trackLikeTimestamps: Map<string, number>
+function makeRoom(overrides: Partial<RoomData> = {}): RoomData {
+  roomSequence += 1
+  const roomId = `prefetch-room-${roomSequence}`
+  createdRoomIds.push(roomId)
+  return {
+    id: roomId,
+    name: 'Prefetch Test Room',
+    password: null,
+    creatorId: 'owner',
+    hostId: 'owner',
+    adminUserIds: new Set(),
+    audioQuality: 320,
+    users: [{ id: 'owner', nickname: 'owner', role: 'owner' }],
+    queue: [],
+    defaultQueue: [],
+    currentTrack: null,
+    playState: { isPlaying: false, currentTime: 0, serverTimestamp: Date.now() },
+    playMode: 'sequential',
+    autoRemovePlayed: true,
+    songLikes: false,
+    roundRobin: false,
+    persistent: false,
+    persistentTtlHours: 0,
+    trackLikes: new Map(),
+    trackLikeTimestamps: new Map(),
+    voteThreshold: 0.67,
+    maxQueueSize: 200,
+    playedHistory: [],
+    ...overrides,
+  }
 }
 
-/** 与 playerService.pickUpcomingTrack 保持一致的实现（like 模式分支） */
-function pickUpcomingLikeMode(room: FakeRoom, simulatedQueue: FakeTrack[]): FakeTrack | null {
-  if (simulatedQueue.length === 0) return null
-  const annotated = simulatedQueue.map((t) => ({
-    track: t,
-    likes: room.trackLikes.get(t.id)?.size ?? 0,
-    lastLikeAt: room.trackLikeTimestamps.get(t.id) ?? Infinity,
-    originalIndex: simulatedQueue.indexOf(t),
-  }))
-  annotated.sort((a, b) => {
-    if (b.likes !== a.likes) return b.likes - a.likes
-    const tsDiff = a.lastLikeAt - b.lastLikeAt
-    if (tsDiff !== 0) return tsDiff
-    return a.originalIndex - b.originalIndex
-  })
-  return annotated[0]?.track ?? null
+function likes(entries: Record<string, string[]>): Map<string, Set<string>> {
+  return new Map(Object.entries(entries).map(([trackId, users]) => [trackId, new Set(users)]))
 }
 
-/** 与 playerService.prefetchNextTrack 一致的「模拟队列」构造 */
-function buildSimulatedQueue(room: FakeRoom): FakeTrack[] {
+function likeTimes(entries: Record<string, number>): Map<string, number> {
+  return new Map(Object.entries(entries))
+}
+
+/** 与 prefetchNextTrack 一致的「模拟队列」构造（已移除自动移出的当前曲目）。 */
+function buildSimulatedQueue(room: RoomData): Track[] {
   const current = room.currentTrack
   if (!current) return room.queue
   const willAutoRemove = room.autoRemovePlayed && room.queue.some((t) => t.id === current.id)
   return willAutoRemove ? room.queue.filter((t) => t.id !== current.id) : room.queue
 }
 
-function makeRoom(overrides: Partial<FakeRoom> = {}): FakeRoom {
-  return {
-    queue: [],
-    currentTrack: null,
-    songLikes: true,
-    autoRemovePlayed: true,
-    playMode: 'loop-all',
-    trackLikes: new Map(),
-    trackLikeTimestamps: new Map(),
-    ...overrides,
+/**
+ * 按真实 _executePlayNext 的顺序推进房间：先把刚播完歌曲的点歌人 trim 后写入
+ * lastPlayedRequester（缺失保留原值），再自动移出当前曲目，最后按同一 playMode
+ * 调用真实选曲函数。
+ */
+function simulateRealNext(room: RoomData, playMode: PlayMode = room.playMode): Track | null {
+  roomRepo.set(room.id, room)
+  const current = room.currentTrack
+  const finishedRequester = current?.requestedBy?.trim()
+  if (finishedRequester) room.lastPlayedRequester = finishedRequester
+
+  const willAutoRemove = room.autoRemovePlayed && !!current && room.queue.some((t) => t.id === current!.id)
+  if (willAutoRemove) room.queue = room.queue.filter((t) => t.id !== current!.id)
+
+  const priorityMode = room.autoRemovePlayed && (room.roundRobin || room.songLikes)
+  if (priorityMode) {
+    const byPriority = queueService.getNextTrackByPriority(room.id, playMode)
+    // getNextTrack 在 priority 模式下也必须委托给同一选择结果
+    const viaGetNextTrack = queueService.getNextTrack(room.id, playMode)
+    expect(viaGetNextTrack?.id ?? null).toBe(byPriority?.id ?? null)
+    return byPriority
   }
+  return queueService.getNextTrack(room.id, playMode)
 }
 
-describe('预取目标 != 当前曲目（生产事故回归）', () => {
-  it('like 模式下不会把当前曲目当成下一首', () => {
-    const a: FakeTrack = { id: 'a', title: '童年', source: 'youtube', urlId: 'vidA' }
-    const b: FakeTrack = { id: 'b', title: '錯誤', source: 'youtube', urlId: 'vidB' }
-    const room = makeRoom({ queue: [a, b], currentTrack: a })
+/** 预取结果必须与真实下一首严格同 id。 */
+function expectPrefetchMatchesRealNext(room: RoomData, playMode: PlayMode = room.playMode): Track | null {
+  const predicted = pickUpcomingTrack(room, buildSimulatedQueue(room))
+  const real = simulateRealNext(room, playMode)
+  expect(predicted?.id ?? null).toBe(real?.id ?? null)
+  return predicted
+}
 
-    const simulated = buildSimulatedQueue(room)
-    const next = pickUpcomingLikeMode(room, simulated)
+afterEach(() => {
+  for (const roomId of createdRoomIds.splice(0)) roomRepo.delete(roomId)
+})
+
+describe('预取目标 == 真实下一首（共用真实选曲实现）', () => {
+  it('like 模式下不会把当前曲目当成下一首', () => {
+    const a = makeTrack('a', '点歌人甲')
+    const b = makeTrack('b', '点歌人乙')
+    const room = makeRoom({ queue: [a, b], currentTrack: a, songLikes: true, playMode: 'loop-all' })
+
+    const next = expectPrefetchMatchesRealNext(room)
 
     expect(next?.id).not.toBe('a')
     expect(next?.id).toBe('b')
   })
 
   it('like 模式下优先选点赞最高的（可能与队列顺序不同）', () => {
-    const a: FakeTrack = { id: 'a', title: '当前', source: 'youtube', urlId: 'vidA' }
-    const b: FakeTrack = { id: 'b', title: '普通', source: 'youtube', urlId: 'vidB' }
-    const c: FakeTrack = { id: 'c', title: '被点赞', source: 'youtube', urlId: 'vidC' }
+    const a = makeTrack('a')
+    const b = makeTrack('b')
+    const c = makeTrack('c')
     const room = makeRoom({
       queue: [a, b, c],
       currentTrack: a,
-      trackLikes: new Map([['c', new Set(['u1', 'u2'])]]),
+      songLikes: true,
+      trackLikes: likes({ c: ['u1', 'u2'] }),
     })
 
-    const next = pickUpcomingLikeMode(room, buildSimulatedQueue(room))
+    const next = expectPrefetchMatchesRealNext(room)
 
     // 队列顺序是 b，但 c 点赞更多，真实播放会选 c —— 预取必须一致
     expect(next?.id).toBe('c')
   })
 
-  it('autoRemovePlayed 关闭时当前曲目仍在队列中', () => {
-    const a: FakeTrack = { id: 'a', title: '当前', source: 'youtube', urlId: 'vidA' }
-    const b: FakeTrack = { id: 'b', title: '下一首', source: 'youtube', urlId: 'vidB' }
-    const room = makeRoom({ queue: [a, b], currentTrack: a, autoRemovePlayed: false })
+  it('队列只剩当前曲目时预取与真实下一首都为空', () => {
+    const a = makeTrack('a')
+    const room = makeRoom({ queue: [a], currentTrack: a, songLikes: true })
 
-    const simulated = buildSimulatedQueue(room)
+    expect(buildSimulatedQueue(room)).toHaveLength(0)
+    expect(expectPrefetchMatchesRealNext(room)).toBeNull()
+  })
+})
 
-    // 不移除，队列长度不变
-    expect(simulated).toHaveLength(2)
-    // 未点赞时按原序取第一个（a），但预取层会因 next.id === current.id 而跳过
-    const next = pickUpcomingLikeMode(room, simulated)
-    expect(next?.id).toBe('a')
+describe('轮流点歌下预取与真实切歌同源', () => {
+  it('A 刚播完时下一轮优先 B', () => {
+    const a1 = makeTrack('a1', 'A')
+    const a2 = makeTrack('a2', 'A')
+    const a3 = makeTrack('a3', 'A')
+    const b1 = makeTrack('b1', 'B')
+    const c1 = makeTrack('c1', 'C')
+    const room = makeRoom({
+      queue: [a1, a2, a3, b1, c1],
+      currentTrack: a1,
+      roundRobin: true,
+      playMode: 'shuffle', // 轮流点歌确定性，不受 shuffle 随机影响
+    })
+
+    const next = expectPrefetchMatchesRealNext(room)
+
+    // 若忽略 lastPlayedRequester，A 的下一首 a2 会因轮转靠前被选中。
+    expect(next?.id).toBe('b1')
   })
 
-  it('队列只剩当前曲目时不预取', () => {
-    const a: FakeTrack = { id: 'a', title: '唯一', source: 'youtube', urlId: 'vidA' }
-    const room = makeRoom({ queue: [a], currentTrack: a })
+  it('A 连点 5 首 + B 点 1 首，每轮每人各一首', () => {
+    const aTracks = ['a1', 'a2', 'a3', 'a4', 'a5'].map((id) => makeTrack(id, 'A'))
+    const b1 = makeTrack('b1', 'B')
+    const room = makeRoom({
+      queue: [aTracks[0]!, ...aTracks.slice(1), b1],
+      currentTrack: aTracks[0]!,
+      roundRobin: true,
+    })
 
-    const simulated = buildSimulatedQueue(room)
+    // 移除已播的 a1 后：A 仍有 a2..a5，B 只有 b1；A 刚播完 → B 先。
+    const next = expectPrefetchMatchesRealNext(room)
+    expect(next?.id).toBe('b1')
+  })
 
-    expect(simulated).toHaveLength(0)
-    expect(pickUpcomingLikeMode(room, simulated)).toBeNull()
+  it('同时开启点赞优先时按轮次 → 点赞数 → 最早点赞时间排序', () => {
+    const a1 = makeTrack('a1', 'A')
+    const a2 = makeTrack('a2', 'A')
+    const b1 = makeTrack('b1', 'B')
+    const b2 = makeTrack('b2', 'B')
+    const c1 = makeTrack('c1', 'C')
+    const room = makeRoom({
+      queue: [a1, a2, b1, b2, c1],
+      currentTrack: a1,
+      roundRobin: true,
+      songLikes: true,
+      playMode: 'shuffle',
+      trackLikes: likes({
+        a2: ['u1'],
+        b1: ['u1', 'u2'],
+        b2: ['u1', 'u2', 'u3', 'u4', 'u5'],
+        c1: ['u1', 'u2'],
+      }),
+      trackLikeTimestamps: likeTimes({ a2: 100, b1: 300, b2: 50, c1: 100 }),
+    })
+
+    const next = expectPrefetchMatchesRealNext(room)
+
+    // 移除 a1 后：A 刚播完 → 轮转 B → C → A。round 0 为 a2/b1/c1；
+    // b2 虽然赞最多但属于 round 1，必须排在所有 round 0 之后。
+    // round 0 内：b1 与 c1 同为 2 赞，c1 更早被赞 → c1 第一。
+    expect(next?.id).toBe('c1')
+  })
+
+  it('同时开启点赞优先且点赞数/时间都相同时按轮转顺序，A 刚播完 B 优先', () => {
+    const a1 = makeTrack('a1', 'A')
+    const a2 = makeTrack('a2', 'A')
+    const b1 = makeTrack('b1', 'B')
+    const c1 = makeTrack('c1', 'C')
+    const room = makeRoom({
+      queue: [a1, a2, b1, c1],
+      currentTrack: a1,
+      roundRobin: true,
+      songLikes: true,
+      trackLikes: likes({ a2: ['u1'], b1: ['u1'], c1: ['u1'] }),
+      trackLikeTimestamps: likeTimes({ a2: 100, b1: 100, c1: 100 }),
+    })
+
+    expect(expectPrefetchMatchesRealNext(room)?.id).toBe('b1')
+  })
+
+  it('缺失点歌人的曲目垫底，不抢占轮次也不影响真实顺序', () => {
+    const loose = makeTrack('loose')
+    const a1 = makeTrack('a1', 'A')
+    const b1 = makeTrack('b1', 'B')
+    const a2 = makeTrack('a2', 'A')
+    const room = makeRoom({
+      queue: [loose, a1, b1, a2],
+      currentTrack: a1,
+      roundRobin: true,
+    })
+
+    const next = expectPrefetchMatchesRealNext(room)
+
+    // 移除 a1 后真实曲目只剩 b1（B）与 a2（A）；A 刚播完 → B 优先，loose 垫底。
+    expect(next?.id).toBe('b1')
+  })
+
+  it('当前曲目没有点歌人时保留原 lastPlayedRequester 参与轮转', () => {
+    const loose = makeTrack('loose')
+    const a1 = makeTrack('a1', 'A')
+    const a2 = makeTrack('a2', 'A')
+    const b1 = makeTrack('b1', 'B')
+    const room = makeRoom({
+      queue: [a1, loose, a2, b1],
+      currentTrack: loose,
+      roundRobin: true,
+      lastPlayedRequester: 'A',
+    })
+
+    const next = expectPrefetchMatchesRealNext(room)
+
+    // 当前曲目 requestedBy 缺失 → 保留原值 A；A 排轮转末尾 → B 先于 A。
+    expect(next?.id).toBe('b1')
+    expect(room.lastPlayedRequester).toBe('A')
+  })
+})
+
+describe('autoRemovePlayed 关闭时轮流点歌不生效（预取仍与真实一致）', () => {
+  it('roundRobin 被忽略，按物理下一首选择', () => {
+    const a = makeTrack('a', 'A')
+    const b = makeTrack('b', 'B')
+    const c = makeTrack('c', 'A')
+    const room = makeRoom({
+      queue: [a, b, c],
+      currentTrack: a,
+      roundRobin: true,
+      songLikes: true,
+      autoRemovePlayed: false,
+      playMode: 'sequential',
+    })
+
+    const next = expectPrefetchMatchesRealNext(room)
+
+    // 当前曲目仍在队列中；非 priority 模式取物理下一条 b。
+    expect(next?.id).toBe('b')
+    expect(room.queue.map((t) => t.id)).toEqual(['a', 'b', 'c'])
   })
 })

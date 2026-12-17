@@ -52,6 +52,7 @@ function mount(): { dispatch: (event: string, data?: unknown) => Promise<void> }
     playMode: 'sequential',
     autoRemovePlayed: false,
     songLikes: false,
+    roundRobin: false,
     persistent: false,
     persistentTtlHours: 0,
     trackLikes: new Map(),

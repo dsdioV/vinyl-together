@@ -75,6 +75,7 @@ function makeRoom(user: User, defaultQueue: DefaultQueueTrackRef[] = []): RoomDa
     playMode: 'sequential',
     autoRemovePlayed: true,
     songLikes: false,
+    roundRobin: false,
     persistent: false,
     persistentTtlHours: 0,
     trackLikes: new Map(),

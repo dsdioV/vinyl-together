@@ -150,6 +150,7 @@ describe('PLAYER_PLAY track boundary', () => {
       playMode: 'sequential',
       autoRemovePlayed: true,
       songLikes: true,
+      roundRobin: false,
       persistent: false,
       persistentTtlHours: 0,
       trackLikes: new Map(),

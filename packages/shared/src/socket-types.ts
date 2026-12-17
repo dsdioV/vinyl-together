@@ -65,6 +65,7 @@ export interface ServerToClientEvents {
     audioQuality: AudioQuality
     autoRemovePlayed: boolean
     songLikes: boolean
+    roundRobin?: boolean
     voteThreshold?: number
     maxQueueSize: number
   }) => void
@@ -124,7 +125,10 @@ export interface ServerToClientEvents {
   [EVENTS.DEFAULT_QUEUE_DELTA]: (data: DefaultQueueDelta) => void
 
   // Song likes
-  [EVENTS.QUEUE_LIKES_UPDATED]: (data: { trackLikes: Record<string, string[]> }) => void
+  [EVENTS.QUEUE_LIKES_UPDATED]: (data: {
+    trackLikes: Record<string, string[]>
+    trackLikeTimestamps?: Record<string, number>
+  }) => void
 
   // Played history
   [EVENTS.PLAYED_HISTORY_UPDATED]: (data: { playedHistory: PlayedTrack[] }) => void
@@ -160,6 +164,7 @@ export interface ClientToServerEvents {
     audioQuality?: AudioQuality
     autoRemovePlayed?: boolean
     songLikes?: boolean
+    roundRobin?: boolean
     voteThreshold?: number
     maxQueueSize?: number
   }) => void
