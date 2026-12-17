@@ -1,78 +1,74 @@
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Separator } from '@/components/ui/separator'
-import { Slider } from '@/components/ui/slider'
-import { Switch } from '@/components/ui/switch'
+import { useState } from 'react'
+import { Loader2, RotateCcw } from 'lucide-react'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { SettingRow } from './SettingRow'
+import { BackgroundSettings } from './BackgroundSettings'
+import { ThemeSelector } from './ThemeSelector'
 
-export function AppearanceSection() {
-  const s = useSettingsStore()
+interface AppearanceSectionProps {
+  /** 弹窗自身已有标题栏时可关闭这里的介绍头，避免标题重复 */
+  showHeader?: boolean
+}
+
+export function AppearanceSection({ showHeader = true }: AppearanceSectionProps = {}) {
+  const resetAppearance = useSettingsStore((s) => s.resetAppearance)
+  const [resetting, setResetting] = useState(false)
+
+  const handleReset = async () => {
+    if (resetting) return
+    setResetting(true)
+    try {
+      await resetAppearance()
+      toast.success('外观已恢复默认设置')
+    } finally {
+      setResetting(false)
+    }
+  }
 
   return (
-    <div className="space-y-6">
-      {/* ---- 背景渲染 ---- */}
-      <div>
-        <h3 className="text-base font-semibold">背景渲染</h3>
-        <Separator className="mt-2 mb-4" />
+    <div className="space-y-7">
+      {showHeader ? (
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-base font-semibold">主题与背景</h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              打造属于你的听歌空间 · 修改后立即生效，仅保存在当前浏览器
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void handleReset()}
+            disabled={resetting}
+            className="shrink-0"
+          >
+            {resetting ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />}
+            恢复默认外观
+          </Button>
+        </div>
+      ) : (
+        <div className="flex justify-end">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void handleReset()}
+            disabled={resetting}
+            className="shrink-0"
+          >
+            {resetting ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />}
+            恢复默认外观
+          </Button>
+        </div>
+      )}
 
-        <SettingRow
-          label="帧率"
-          description="更高帧率更流畅，但消耗更多性能"
-          onReset={s.bgFps !== s.bgFpsDefault ? s.resetBgFps : undefined}
-        >
-          <Select value={String(s.bgFps)} onValueChange={(v) => s.setBgFps(parseInt(v, 10))}>
-            <SelectTrigger className="w-24">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="15">15 FPS</SelectItem>
-              <SelectItem value="30">30 FPS</SelectItem>
-              <SelectItem value="60">60 FPS</SelectItem>
-            </SelectContent>
-          </Select>
-        </SettingRow>
+      <ThemeSelector />
 
-        <SettingRow
-          label="流动速度"
-          description={`当前: ${s.bgFlowSpeed.toFixed(1)}`}
-          onReset={s.bgFlowSpeed !== s.bgFlowSpeedDefault ? s.resetBgFlowSpeed : undefined}
-        >
-          <Slider
-            value={[s.bgFlowSpeed * 10]}
-            min={5}
-            max={50}
-            step={5}
-            onValueChange={(v) => s.setBgFlowSpeed(v[0] / 10)}
-            className="w-32"
-          />
-        </SettingRow>
+      <BackgroundSettings />
 
-        <SettingRow
-          label="渲染精度"
-          description="更低精度更省性能"
-          onReset={s.bgRenderScale !== s.bgRenderScaleDefault ? s.resetBgRenderScale : undefined}
-        >
-          <Select value={String(s.bgRenderScale)} onValueChange={(v) => s.setBgRenderScale(parseFloat(v))}>
-            <SelectTrigger className="w-24">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="0.25">25%</SelectItem>
-              <SelectItem value="0.5">50%</SelectItem>
-              <SelectItem value="0.75">75%</SelectItem>
-              <SelectItem value="1">100%</SelectItem>
-            </SelectContent>
-          </Select>
-        </SettingRow>
-
-        <SettingRow
-          label="纯黑背景"
-          description="不使用专辑封面与流动背景，改为纯黑底色"
-          onReset={s.pureBlackBackground !== s.pureBlackBackgroundDefault ? s.resetPureBlackBackground : undefined}
-        >
-          <Switch checked={s.pureBlackBackground} onCheckedChange={s.setPureBlackBackground} />
-        </SettingRow>
-      </div>
+      <p className="text-[11px] leading-relaxed text-muted-foreground/80">
+        外观属于个人偏好，不会同步给房间内其他成员；换设备或清除浏览器数据后需要重新设置。
+      </p>
     </div>
   )
 }

@@ -1,4 +1,20 @@
 import type { LyricOverride, LyricSource, MusicSource } from '@music-together/shared'
+import type { BackgroundImageSource, BackgroundMode, GradientId, ThemeId } from './appearance'
+import {
+  BACKGROUND_BLUR_RANGE,
+  BACKGROUND_IMAGE_SOURCES,
+  BACKGROUND_OVERLAY_RANGE,
+  DEFAULT_BACKGROUND_BLUR,
+  DEFAULT_BACKGROUND_COLOR,
+  DEFAULT_BACKGROUND_MODE,
+  DEFAULT_BACKGROUND_OVERLAY,
+  DEFAULT_GRADIENT_ID,
+  DEFAULT_THEME_ID,
+  GRADIENT_IDS,
+  THEME_IDS,
+  isBackgroundMode,
+  normalizeHexColor,
+} from './appearance'
 
 const PREFIX = 'mt-'
 
@@ -71,6 +87,12 @@ const LYRIC_ANCHORS = ['top', 'center', 'bottom'] as const
 
 /** 所有持久化设置项的默认值 — 供 store 层的 resettable 工厂使用 */
 export const SETTING_DEFAULTS = {
+  theme: DEFAULT_THEME_ID as ThemeId,
+  backgroundMode: DEFAULT_BACKGROUND_MODE,
+  backgroundGradient: DEFAULT_GRADIENT_ID,
+  backgroundColor: DEFAULT_BACKGROUND_COLOR,
+  backgroundBlur: DEFAULT_BACKGROUND_BLUR,
+  backgroundOverlay: DEFAULT_BACKGROUND_OVERLAY,
   lyricAutoMatch: true,
   ttmlEnabled: true,
   ttmlDbUrl: 'https://amlldb.bikonoo.com/ncm-lyrics/%s.ttml',
@@ -86,8 +108,10 @@ export const SETTING_DEFAULTS = {
   bgFps: 30,
   bgFlowSpeed: 2,
   bgRenderScale: 0.5,
-  pureBlackBackground: false,
 } satisfies Record<string, unknown>
+
+/** 桌面端旧版「纯黑背景」开关，读取新设置时做一次性兼容迁移 */
+const LEGACY_PURE_BLACK_KEY = 'pureBlackBackground'
 
 export const storage = {
   /** Persistent user identity — synced from server identity bootstrap */
@@ -105,6 +129,10 @@ export const storage = {
     return Math.max(0, Math.min(1, vol))
   },
   setVolume: (v: number) => safeSet('volume', String(v)),
+
+  // Theme & appearance
+  getTheme: (): ThemeId => safeEnum('theme', THEME_IDS, SETTING_DEFAULTS.theme),
+  setTheme: (v: ThemeId) => safeSet('theme', v),
 
   // Lyric settings
   getLyricAlignAnchor: () => safeEnum('lyricAlignAnchor', LYRIC_ANCHORS, SETTING_DEFAULTS.lyricAlignAnchor),
@@ -208,9 +236,54 @@ export const storage = {
   },
   setBgRenderScale: (v: number) => safeSet('bgRenderScale', String(v)),
 
-  // 纯黑背景（不使用专辑封面流体背景）
-  getPureBlackBackground: () => safeGet('pureBlackBackground') === 'true',
-  setPureBlackBackground: (v: boolean) => safeSet('pureBlackBackground', String(v)),
+  // Background mode & presets
+  getBackgroundMode: (): BackgroundMode => {
+    const raw = safeGet('backgroundMode')
+    if (raw !== null) return isBackgroundMode(raw) ? raw : SETTING_DEFAULTS.backgroundMode
+    // 旧版只有「纯黑背景」开关：升级后等价为纯色黑底
+    if (safeGet(LEGACY_PURE_BLACK_KEY) === 'true') return 'solid'
+    return SETTING_DEFAULTS.backgroundMode
+  },
+  setBackgroundMode: (v: BackgroundMode) => safeSet('backgroundMode', v),
+
+  getBackgroundGradient: (): GradientId =>
+    safeEnum('backgroundGradient', GRADIENT_IDS, SETTING_DEFAULTS.backgroundGradient),
+  setBackgroundGradient: (v: GradientId) => safeSet('backgroundGradient', v),
+
+  getBackgroundColor: (): string => {
+    const raw = safeGet('backgroundColor')
+    if (raw !== null) return normalizeHexColor(raw) ?? SETTING_DEFAULTS.backgroundColor
+    // 只有尚未写入任何新版背景模式时，旧「纯黑」开关才同时代表纯色值
+    if (safeGet('backgroundMode') === null && safeGet(LEGACY_PURE_BLACK_KEY) === 'true') return '#000000'
+    return SETTING_DEFAULTS.backgroundColor
+  },
+  setBackgroundColor: (v: string) => {
+    const normalized = normalizeHexColor(v)
+    if (normalized) safeSet('backgroundColor', normalized)
+  },
+
+  getBackgroundBlur: () => {
+    const blur = safeFloat('backgroundBlur', SETTING_DEFAULTS.backgroundBlur)
+    return Math.max(BACKGROUND_BLUR_RANGE.min, Math.min(BACKGROUND_BLUR_RANGE.max, blur))
+  },
+  setBackgroundBlur: (v: number) => safeSet('backgroundBlur', String(v)),
+
+  getBackgroundOverlay: () => {
+    const overlay = safeInt('backgroundOverlay', SETTING_DEFAULTS.backgroundOverlay)
+    return Math.max(BACKGROUND_OVERLAY_RANGE.min, Math.min(BACKGROUND_OVERLAY_RANGE.max, overlay))
+  },
+  setBackgroundOverlay: (v: number) => safeSet('backgroundOverlay', String(v)),
+
+  // 自定义背景图片：远程链接存 localStorage，上传图片存 IndexedDB（见 backgroundImageStore.ts）
+  getBackgroundImageSource: (): BackgroundImageSource =>
+    safeEnum('backgroundImageSource', BACKGROUND_IMAGE_SOURCES, 'none'),
+  setBackgroundImageSource: (v: BackgroundImageSource) => safeSet('backgroundImageSource', v),
+
+  getBackgroundImageUrl: (): string => safeGet('backgroundImageUrl') ?? '',
+  setBackgroundImageUrl: (v: string) => {
+    if (v) safeSet('backgroundImageUrl', v)
+    else safeRemove('backgroundImageUrl')
+  },
 
   // Auth cookie persistence
   getAuthCookies: (): StoredCookie[] => safeGetJSON<StoredCookie[]>('auth-cookies') ?? [],

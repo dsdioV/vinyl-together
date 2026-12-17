@@ -44,6 +44,7 @@
   --radius-4xl: calc(var(--radius) + 16px);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-stage: var(--stage-foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
@@ -76,10 +77,12 @@
   --animate-marquee: marquee 10s ease-in-out infinite;
 }
 
-/* ===== Soft Zinc palette — dark, subtle blue tint ===== */
+/* ===== Themes ===== */
+/* Default: midnight — soft zinc dark, subtle blue tint */
 :root {
   color-scheme: dark;
   --radius: 0.625rem;
+  --stage-foreground: #ffffff;
   --background: oklch(0.178 0.005 265);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.235 0.008 265);
@@ -112,6 +115,186 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 12%);
   --sidebar-ring: oklch(0.439 0.005 265);
+
+  /* Slider colors follow the surrounding surface; .stage-surface overrides them */
+  --slider-track: color-mix(in oklab, var(--foreground) 22%, transparent);
+  --slider-range: var(--primary);
+  --slider-thumb: var(--background);
+  --slider-thumb-border: var(--primary);
+  --slider-thumb-ring: color-mix(in oklab, var(--primary) 35%, transparent);
+  --stage-inverse: #0b0b0f;
+  --stage-approve: oklch(0.84 0.14 150);
+  --stage-approve-strong: oklch(0.92 0.11 150);
+  --stage-reject: oklch(0.8 0.15 22);
+  --stage-reject-strong: oklch(0.88 0.11 22);
+}
+
+/* 深海 — deep navy with cyan accent */
+:root[data-theme='ocean'] {
+  color-scheme: dark;
+  --background: oklch(0.17 0.03 250);
+  --foreground: oklch(0.97 0.01 240);
+  --card: oklch(0.225 0.04 250);
+  --card-foreground: oklch(0.97 0.01 240);
+  --popover: oklch(0.25 0.045 250);
+  --popover-foreground: oklch(0.97 0.01 240);
+  --primary: oklch(0.78 0.14 210);
+  --primary-foreground: oklch(0.18 0.04 250);
+  --secondary: oklch(0.28 0.045 250);
+  --secondary-foreground: oklch(0.97 0.01 240);
+  --muted: oklch(0.29 0.035 250);
+  --muted-foreground: oklch(0.72 0.035 245);
+  --accent: oklch(0.34 0.06 230);
+  --accent-foreground: oklch(0.97 0.01 240);
+  --destructive: oklch(0.7 0.19 22);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.85 0.05 230 / 14%);
+  --input: oklch(0.85 0.05 230 / 20%);
+  --ring: oklch(0.65 0.1 220);
+}
+
+/* 森野 — dark forest green with mint accent */
+:root[data-theme='forest'] {
+  color-scheme: dark;
+  --background: oklch(0.17 0.025 155);
+  --foreground: oklch(0.975 0.012 145);
+  --card: oklch(0.225 0.03 155);
+  --card-foreground: oklch(0.975 0.012 145);
+  --popover: oklch(0.255 0.032 155);
+  --popover-foreground: oklch(0.975 0.012 145);
+  --primary: oklch(0.8 0.15 150);
+  --primary-foreground: oklch(0.17 0.03 155);
+  --secondary: oklch(0.28 0.03 155);
+  --secondary-foreground: oklch(0.975 0.012 145);
+  --muted: oklch(0.28 0.028 155);
+  --muted-foreground: oklch(0.71 0.03 150);
+  --accent: oklch(0.34 0.055 152);
+  --accent-foreground: oklch(0.975 0.012 145);
+  --destructive: oklch(0.7 0.19 22);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.85 0.04 150 / 14%);
+  --input: oklch(0.85 0.04 150 / 20%);
+  --ring: oklch(0.65 0.09 152);
+}
+
+/* 落日 — warm charcoal with amber accent */
+:root[data-theme='sunset'] {
+  color-scheme: dark;
+  --background: oklch(0.18 0.02 45);
+  --foreground: oklch(0.98 0.012 75);
+  --card: oklch(0.235 0.025 45);
+  --card-foreground: oklch(0.98 0.012 75);
+  --popover: oklch(0.265 0.03 45);
+  --popover-foreground: oklch(0.98 0.012 75);
+  --primary: oklch(0.8 0.14 70);
+  --primary-foreground: oklch(0.2 0.025 45);
+  --secondary: oklch(0.285 0.028 45);
+  --secondary-foreground: oklch(0.98 0.012 75);
+  --muted: oklch(0.285 0.026 45);
+  --muted-foreground: oklch(0.72 0.04 60);
+  --accent: oklch(0.35 0.05 45);
+  --accent-foreground: oklch(0.98 0.012 75);
+  --destructive: oklch(0.7 0.19 22);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.9 0.05 70 / 14%);
+  --input: oklch(0.9 0.05 70 / 20%);
+  --ring: oklch(0.65 0.09 65);
+}
+
+/* 薰衣草 — dark violet with orchid accent */
+:root[data-theme='lavender'] {
+  color-scheme: dark;
+  --background: oklch(0.18 0.035 295);
+  --foreground: oklch(0.98 0.012 300);
+  --card: oklch(0.24 0.045 295);
+  --card-foreground: oklch(0.98 0.012 300);
+  --popover: oklch(0.27 0.05 295);
+  --popover-foreground: oklch(0.98 0.012 300);
+  --primary: oklch(0.8 0.13 295);
+  --primary-foreground: oklch(0.2 0.04 295);
+  --secondary: oklch(0.29 0.045 295);
+  --secondary-foreground: oklch(0.98 0.012 300);
+  --muted: oklch(0.29 0.04 295);
+  --muted-foreground: oklch(0.73 0.045 295);
+  --accent: oklch(0.36 0.075 295);
+  --accent-foreground: oklch(0.98 0.012 300);
+  --destructive: oklch(0.7 0.19 22);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.88 0.06 295 / 15%);
+  --input: oklch(0.88 0.06 295 / 21%);
+  --ring: oklch(0.65 0.1 295);
+}
+
+/* 樱花 — soft blush light with rose accent */
+:root[data-theme='sakura'] {
+  color-scheme: light;
+  --background: oklch(0.972 0.012 350);
+  --foreground: oklch(0.25 0.035 345);
+  --card: oklch(0.995 0.006 350);
+  --card-foreground: oklch(0.25 0.035 345);
+  --popover: oklch(0.995 0.008 350);
+  --popover-foreground: oklch(0.25 0.035 345);
+  --primary: oklch(0.54 0.185 355);
+  --primary-foreground: oklch(0.99 0.005 350);
+  --secondary: oklch(0.93 0.025 350);
+  --secondary-foreground: oklch(0.3 0.05 350);
+  --muted: oklch(0.935 0.02 350);
+  --muted-foreground: oklch(0.48 0.045 345);
+  --accent: oklch(0.9 0.045 350);
+  --accent-foreground: oklch(0.28 0.05 350);
+  --destructive: oklch(0.58 0.22 25);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.45 0.06 350 / 16%);
+  --input: oklch(0.45 0.06 350 / 26%);
+  --ring: oklch(0.62 0.14 350);
+}
+
+/* 晴空 — airy blue light with vivid blue accent */
+:root[data-theme='daylight'] {
+  color-scheme: light;
+  --background: oklch(0.975 0.008 235);
+  --foreground: oklch(0.245 0.03 250);
+  --card: oklch(0.995 0.004 235);
+  --card-foreground: oklch(0.245 0.03 250);
+  --popover: oklch(0.995 0.004 235);
+  --popover-foreground: oklch(0.245 0.03 250);
+  --primary: oklch(0.55 0.17 252);
+  --primary-foreground: oklch(0.99 0.005 240);
+  --secondary: oklch(0.93 0.018 240);
+  --secondary-foreground: oklch(0.3 0.04 250);
+  --muted: oklch(0.935 0.015 240);
+  --muted-foreground: oklch(0.48 0.035 250);
+  --accent: oklch(0.9 0.03 240);
+  --accent-foreground: oklch(0.28 0.04 250);
+  --destructive: oklch(0.58 0.22 25);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.42 0.05 250 / 16%);
+  --input: oklch(0.42 0.05 250 / 25%);
+  --ring: oklch(0.6 0.13 250);
+}
+
+/* 抹茶 — creamy green light with forest accent */
+:root[data-theme='matcha'] {
+  color-scheme: light;
+  --background: oklch(0.97 0.015 115);
+  --foreground: oklch(0.24 0.035 135);
+  --card: oklch(0.995 0.008 115);
+  --card-foreground: oklch(0.24 0.035 135);
+  --popover: oklch(0.995 0.008 115);
+  --popover-foreground: oklch(0.24 0.035 135);
+  --primary: oklch(0.5 0.115 145);
+  --primary-foreground: oklch(0.99 0.008 120);
+  --secondary: oklch(0.93 0.03 120);
+  --secondary-foreground: oklch(0.3 0.04 135);
+  --muted: oklch(0.935 0.022 120);
+  --muted-foreground: oklch(0.47 0.035 130);
+  --accent: oklch(0.9 0.045 122);
+  --accent-foreground: oklch(0.28 0.04 135);
+  --destructive: oklch(0.58 0.22 25);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.42 0.05 135 / 16%);
+  --input: oklch(0.42 0.05 135 / 25%);
+  --ring: oklch(0.6 0.08 140);
 }
 
 @layer base {
@@ -137,17 +320,64 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: oklch(0.5 0 0 / 20%);
+  background: color-mix(in oklab, var(--foreground) 22%, transparent);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: oklch(0.5 0 0 / 40%);
+  background: color-mix(in oklab, var(--foreground) 38%, transparent);
+}
+
+/* 播放器舞台：滑块与投票按钮颜色由舞台前景明暗决定，而非页面主题 */
+.stage-surface {
+  --slider-track: color-mix(in oklab, var(--stage-foreground) 24%, transparent);
+  --slider-range: var(--stage-foreground);
+  --slider-thumb: var(--stage-foreground);
+  --slider-thumb-border: var(--stage-foreground);
+  --slider-thumb-ring: color-mix(in oklab, var(--stage-foreground) 22%, transparent);
+}
+
+.stage-surface[data-stage-tone='dark'] {
+  --stage-approve: oklch(0.5 0.14 150);
+  --stage-approve-strong: oklch(0.43 0.13 150);
+  --stage-reject: oklch(0.53 0.18 25);
+  --stage-reject-strong: oklch(0.46 0.17 25);
+}
+
+.stage-surface .stage-vote-approve {
+  color: var(--stage-approve);
+  background-color: color-mix(in oklab, var(--stage-approve) 18%, transparent);
+}
+.stage-surface .stage-vote-approve:hover {
+  color: var(--stage-approve-strong);
+  background-color: color-mix(in oklab, var(--stage-approve) 30%, transparent);
+}
+.stage-surface .stage-vote-approve-strong {
+  color: var(--stage-approve-strong);
+  background-color: color-mix(in oklab, var(--stage-approve) 36%, transparent);
+}
+.stage-surface .stage-vote-approve-strong:hover {
+  background-color: color-mix(in oklab, var(--stage-approve) 52%, transparent);
+}
+.stage-surface .stage-vote-reject {
+  color: var(--stage-reject);
+  background-color: color-mix(in oklab, var(--stage-reject) 18%, transparent);
+}
+.stage-surface .stage-vote-reject:hover {
+  color: var(--stage-reject-strong);
+  background-color: color-mix(in oklab, var(--stage-reject) 30%, transparent);
+}
+.stage-surface .stage-vote-reject-strong {
+  color: var(--stage-reject-strong);
+  background-color: color-mix(in oklab, var(--stage-reject) 36%, transparent);
+}
+.stage-surface .stage-vote-reject-strong:hover {
+  background-color: color-mix(in oklab, var(--stage-reject) 52%, transparent);
 }
 
 /* Firefox scrollbar */
 * {
   scrollbar-width: thin;
-  scrollbar-color: oklch(0.5 0 0 / 20%) transparent;
+  scrollbar-color: color-mix(in oklab, var(--foreground) 22%, transparent) transparent;
 }
 
 /* Utility: hide scrollbar while keeping scroll functional */
@@ -189,7 +419,7 @@
 
 /* ===== AMLL Lyric Player overrides ===== */
 .amll-container {
-  color: var(--foreground);
+  color: var(--stage-foreground, var(--foreground));
   opacity: 0.9;
 }
 

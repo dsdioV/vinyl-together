@@ -44,25 +44,25 @@ export function VoteBanner({ vote, onCastVote, onForceApprove, onForceReject, on
         initial={{ opacity: 0, y: -8 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: -8 }}
-        className="w-full rounded-xl bg-white/10 px-4 py-3 backdrop-blur-md"
+        className="w-full rounded-xl bg-stage/10 px-4 py-3 backdrop-blur-md"
       >
         {/* Title */}
-        <div className="mb-2 text-center text-sm font-medium text-white/90">
-          <span className="text-white/60">{vote.initiatorNickname}</span> 发起投票：
+        <div className="mb-2 text-center text-sm font-medium text-stage/90">
+          <span className="text-stage/60">{vote.initiatorNickname}</span> 发起投票：
           {getVoteActionLabel(vote.action, vote.payload)}
         </div>
 
         {/* Progress bar (time remaining) */}
-        <div className="mb-2 h-1 w-full overflow-hidden rounded-full bg-white/10">
+        <div className="mb-2 h-1 w-full overflow-hidden rounded-full bg-stage/10">
           <div
-            className="h-full rounded-full bg-white/40 transition-[width] duration-100 ease-linear"
+            className="h-full rounded-full bg-stage/40 transition-[width] duration-100 ease-linear"
             style={{ width: `${progressPercent}%` }}
           />
         </div>
 
         {/* Votes count + buttons */}
         <div className="flex items-center justify-between">
-          <div className="text-xs text-white/60">
+          <div className="text-xs text-stage/60">
             {approveCount}/{vote.requiredVotes} 赞成
             {rejectCount > 0 && <span className="ml-2">{rejectCount} 反对</span>}
           </div>
@@ -73,7 +73,7 @@ export function VoteBanner({ vote, onCastVote, onForceApprove, onForceReject, on
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="h-7 min-h-11 sm:min-h-0 gap-1 bg-green-500/20 px-3 text-xs text-green-300 hover:bg-green-500/30 hover:text-green-200"
+                  className="stage-vote-approve h-7 min-h-11 gap-1 px-3 text-xs sm:min-h-0"
                   onClick={() => onCastVote(true)}
                 >
                   <Check className="h-3.5 w-3.5" />
@@ -82,7 +82,7 @@ export function VoteBanner({ vote, onCastVote, onForceApprove, onForceReject, on
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="h-7 min-h-11 sm:min-h-0 gap-1 bg-red-500/20 px-3 text-xs text-red-300 hover:bg-red-500/30 hover:text-red-200"
+                  className="stage-vote-reject h-7 min-h-11 gap-1 px-3 text-xs sm:min-h-0"
                   onClick={() => onCastVote(false)}
                 >
                   <X className="h-3.5 w-3.5" />
@@ -90,17 +90,17 @@ export function VoteBanner({ vote, onCastVote, onForceApprove, onForceReject, on
                 </Button>
               </>
             ) : (
-              <span className="text-xs text-white/40">已投票</span>
+              <span className="text-xs text-stage/40">已投票</span>
             )}
 
             {/* 强制按钮：owner/admin 始终可见（无论是否已投票） */}
             {canForce && (
               <>
-                <div className="mx-1 w-px bg-white/10" />
+                <div className="mx-1 h-4 w-px bg-stage/10" />
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="h-7 min-h-11 sm:min-h-0 gap-1 bg-green-500/40 px-2 text-xs text-green-200 hover:bg-green-500/60 hover:text-green-100"
+                  className="stage-vote-approve-strong h-7 min-h-11 gap-1 px-2 text-xs sm:min-h-0"
                   onClick={handleForceApprove}
                 >
                   <ShieldCheck className="h-3.5 w-3.5" />
@@ -109,7 +109,7 @@ export function VoteBanner({ vote, onCastVote, onForceApprove, onForceReject, on
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="h-7 min-h-11 sm:min-h-0 gap-1 bg-red-500/40 px-2 text-xs text-red-200 hover:bg-red-500/60 hover:text-red-100"
+                  className="stage-vote-reject-strong h-7 min-h-11 gap-1 px-2 text-xs sm:min-h-0"
                   onClick={handleForceReject}
                 >
                   <ShieldX className="h-3.5 w-3.5" />
@@ -123,7 +123,7 @@ export function VoteBanner({ vote, onCastVote, onForceApprove, onForceReject, on
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-7 w-7 p-0 text-white/40 hover:text-white/80"
+                className="h-7 w-7 p-0 text-stage/40 hover:bg-stage/10 hover:text-stage/80"
                 onClick={onDismiss}
                 aria-label="关闭投票横幅"
               >

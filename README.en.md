@@ -33,6 +33,7 @@
 - **Real-time sync** -- NTP clock synchronization with minimal latency
 - **Multi-platform sources** -- NetEase Cloud Music, QQ Music search and playback
 - **Apple Music-style lyrics** -- Word-by-word animated lyrics, desktop and mobile optimized
+- **Themes & backgrounds** -- 8 built-in dark and light themes (Midnight, Ocean, Forest, Sunset, Lavender, Sakura, Daylight, Matcha); backgrounds support album fluid, 8 curated gradients, custom images (local upload or image URL, with blur and dimming controls), and solid colors, shared across the lobby and room with automatic text contrast adaptation
 - **VIP song support** -- Room-scoped cookie pool via NetEase QR login
 - **RBAC permissions** -- Host > Admin > Member with fine-grained control
 - **Voting system** -- Members vote to control playback actions
@@ -47,6 +48,10 @@
 - **Real-time chat** -- In-room text messaging with system messages
 - **Role grace period** -- Privileged users retain roles for 30s after disconnect
 - **Mobile responsive** -- Adaptive layout with orientation-based switching
+
+## Themes & Backgrounds
+
+Click the palette button in the top-right corner of the lobby or the room header (in a room you can also open **Settings → Appearance**) to switch themes, choose a background source, upload a local image or paste a public image URL, and adjust image blur and dimming. Appearance settings take effect immediately, are stored only in the current browser, and never sync to other room members; a one-click reset restores the defaults. Uploaded background images are kept in browser IndexedDB and are never sent to the server.
 
 ## Quick Start
 

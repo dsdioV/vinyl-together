@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { ErrorBoundary } from 'react-error-boundary'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
@@ -8,6 +8,8 @@ import { BrowserRouter, Route, Routes, useLocation, useNavigate } from 'react-ro
 import { Toaster } from 'sonner'
 import { AnimatePresence } from 'motion/react'
 import { AlertTriangle } from 'lucide-react'
+import { applyThemeToDocument, getThemeMeta } from '@/lib/appearance'
+import { useSettingsStore } from '@/stores/settingsStore'
 
 // Lazy-loaded routes (keep HomePage sync for fast first paint)
 const RoomPage = lazy(() => import('@/pages/RoomPage'))
@@ -77,6 +79,19 @@ function AnimatedRoutes() {
 }
 
 export default function App() {
+  const theme = useSettingsStore((s) => s.theme)
+  const loadBgImageUpload = useSettingsStore((s) => s.loadBgImageUpload)
+
+  useEffect(() => {
+    applyThemeToDocument(theme)
+  }, [theme])
+
+  useEffect(() => {
+    void loadBgImageUpload()
+  }, [loadBgImageUpload])
+
+  const themeMode = getThemeMeta(theme).mode
+
   return (
     <BrowserRouter>
       <SocketProvider>
@@ -84,7 +99,7 @@ export default function App() {
           <ErrorBoundary FallbackComponent={ErrorFallback} onReset={() => window.location.reload()}>
             <AnimatedRoutes />
           </ErrorBoundary>
-          <Toaster position="top-center" richColors />
+          <Toaster position="top-center" richColors theme={themeMode} />
         </TooltipProvider>
       </SocketProvider>
     </BrowserRouter>

@@ -1,4 +1,6 @@
 import { ActionCards } from '@/components/Lobby/ActionCards'
+import { BackgroundLayer } from '@/components/Appearance/BackgroundLayer'
+import { AppearanceDialog } from '@/components/Overlays/AppearanceDialog'
 import { CreateRoomDialog } from '@/components/Lobby/CreateRoomDialog'
 import { HeroSection } from '@/components/Lobby/HeroSection'
 import { NicknameDialog } from '@/components/Lobby/NicknameDialog'
@@ -6,6 +8,7 @@ import { PasswordDialog } from '@/components/Lobby/PasswordDialog'
 import { RoomListSection } from '@/components/Lobby/RoomListSection'
 import { UserPopover } from '@/components/Lobby/UserPopover'
 import { Separator } from '@/components/ui/separator'
+import { Button } from '@/components/ui/button'
 import { useLobby } from '@/hooks/useLobby'
 import { unlockAudio } from '@/lib/audioUnlock'
 import { ACTION_LOADING_TIMEOUT_MS } from '@/lib/constants'
@@ -16,7 +19,7 @@ import { useRoomStore } from '@/stores/roomStore'
 import { useChatStore } from '@/stores/chatStore'
 import { useVersionCheck } from '@/hooks/useVersionCheck'
 import { EVENTS, ERROR_CODE, type RoomListItem, type RoomState } from '@music-together/shared'
-import { Github, Headphones } from 'lucide-react'
+import { Github, Headphones, Palette } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -38,6 +41,7 @@ export default function HomePage() {
   const actionTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [directRoomId, setDirectRoomId] = useState('')
   const [nicknameDialogOpen, setNicknameDialogOpen] = useState(false)
+  const [appearanceOpen, setAppearanceOpen] = useState(false)
 
   // Stores the pending join action while waiting for nickname input
   const pendingJoinRef = useRef<{ type: 'room'; room: RoomListItem } | { type: 'direct'; roomId: string } | null>(null)
@@ -283,21 +287,35 @@ export default function HomePage() {
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
-      className="flex min-h-screen flex-col bg-background"
+      className="relative isolate flex min-h-screen flex-col overflow-hidden bg-background"
     >
+      <BackgroundLayer variant="page" />
+
       {/* Header */}
-      <header className="border-b border-border/50 bg-background/95 backdrop-blur-sm">
+      <header className="relative z-10 border-b border-border/50 bg-background/80 backdrop-blur-xl">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
           <div className="flex items-center gap-2.5">
             <Headphones className="h-5 w-5 text-primary" />
             <span className="text-base font-semibold tracking-tight text-foreground">Vinyl Together</span>
           </div>
-          <UserPopover />
+          <div className="flex items-center gap-1.5">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-9 w-9 rounded-full border border-border/60"
+              onClick={() => setAppearanceOpen(true)}
+              aria-label="打开主题与背景设置"
+              title="主题与背景"
+            >
+              <Palette className="h-4 w-4" />
+            </Button>
+            <UserPopover />
+          </div>
         </div>
       </header>
 
       {/* Main */}
-      <main className="flex-1">
+      <main className="relative z-10 flex-1">
         <div className="mx-auto max-w-5xl px-4 py-8">
           <HeroSection />
 
@@ -321,7 +339,7 @@ export default function HomePage() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-border/50">
+      <footer className="relative z-10 border-t border-border/50">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-4">
           <div className="text-xs text-muted-foreground">
             <div>
@@ -393,6 +411,8 @@ export default function HomePage() {
         isLoading={actionLoading}
         initialPassword={passwordDialog.room ? (storage.getRoomPassword(passwordDialog.room.id) ?? '') : ''}
       />
+
+      <AppearanceDialog open={appearanceOpen} onOpenChange={setAppearanceOpen} />
     </motion.div>
   )
 }

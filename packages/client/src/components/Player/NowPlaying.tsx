@@ -41,8 +41,8 @@ export function NowPlaying({ compact = false, onCoverClick }: NowPlayingProps) {
       onError={() => setCoverError(true)}
     />
   ) : (
-    <div className="flex h-full w-full items-center justify-center bg-secondary">
-      <Disc3 className={cn('text-white/20', compact ? 'h-6 w-6' : 'h-1/3 w-1/3')} />
+    <div className="flex h-full w-full items-center justify-center bg-stage/10">
+      <Disc3 className={cn('text-stage/25', compact ? 'h-6 w-6' : 'h-1/3 w-1/3')} />
     </div>
   )
 
@@ -70,7 +70,7 @@ export function NowPlaying({ compact = false, onCoverClick }: NowPlayingProps) {
             initial={{ fontSize: 20 }}
             animate={{ fontSize: 22 }}
             transition={SPRING}
-            className="font-semibold leading-tight text-white/90"
+            className="font-semibold leading-tight text-stage/90"
           >
             <MarqueeText>{currentTrack?.title ?? '暂无歌曲'}</MarqueeText>
           </motion.div>
@@ -78,7 +78,7 @@ export function NowPlaying({ compact = false, onCoverClick }: NowPlayingProps) {
             initial={{ fontSize: 14 }}
             animate={{ fontSize: 16 }}
             transition={SPRING}
-            className="text-white/50"
+            className="text-stage/50"
           >
             <MarqueeText>{currentTrack ? currentTrack.artist.join(' / ') : '...'}</MarqueeText>
           </motion.div>
@@ -88,7 +88,7 @@ export function NowPlaying({ compact = false, onCoverClick }: NowPlayingProps) {
             href={sourceUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-white/50 hover:text-white/80 hover:bg-white/10 active:scale-90 transition-all"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-stage/50 transition-all hover:bg-stage/10 hover:text-stage/80 active:scale-90"
             aria-label={`在源平台打开 ${currentTrack.title}`}
           >
             <ExternalLink className="size-4" />

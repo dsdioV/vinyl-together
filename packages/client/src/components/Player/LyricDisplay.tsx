@@ -178,8 +178,8 @@ export function LyricDisplay() {
           className="h-full w-full overflow-y-auto px-4 py-12 text-center"
           style={{ ...LYRIC_MASK_STYLE, fontWeight }}
         >
-          <p className="mb-6 text-xs tracking-wide text-white/45">纯文本歌词（无时间轴，可手动滚动）</p>
-          <div className="mx-auto max-w-xl space-y-3 text-lg leading-relaxed text-white/80 sm:text-xl">
+          <p className="mb-6 text-xs tracking-wide text-stage/45">纯文本歌词（无时间轴，可手动滚动）</p>
+          <div className="mx-auto max-w-xl space-y-3 text-lg leading-relaxed text-stage/80 sm:text-xl">
             {plainLines.map((line, index) => (
               <p key={index}>{line}</p>
             ))}
@@ -187,12 +187,12 @@ export function LyricDisplay() {
         </div>
       ) : (
         <div className="flex h-full flex-col items-center justify-center gap-3">
-          <p className="text-xl text-white/50">{lyricLoading ? '歌词加载中...' : '暂无歌词'}</p>
+          <p className="text-xl text-stage/50">{lyricLoading ? '歌词加载中...' : '暂无歌词'}</p>
           {!lyricLoading && currentTrack && (
             <button
               type="button"
               onClick={() => setSwitcherOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 text-xs text-white/80 backdrop-blur-md transition-colors hover:bg-white/20 hover:text-white"
+              className="inline-flex items-center gap-1.5 rounded-full border border-stage/15 bg-stage/10 px-3.5 py-1.5 text-xs text-stage/80 backdrop-blur-md transition-colors hover:bg-stage/20 hover:text-stage"
             >
               <SlidersHorizontal className="size-3.5" />
               <span>搜索匹配歌词</span>
@@ -207,7 +207,7 @@ export function LyricDisplay() {
           type="button"
           onClick={() => setSwitcherOpen(true)}
           title="切换歌词源或微调时间轴（仅对自己生效）"
-          className="absolute right-2 bottom-2 z-20 inline-flex max-w-[85%] items-center gap-1.5 rounded-full border border-white/10 bg-black/35 px-3 py-1 text-xs text-white/75 backdrop-blur-md transition-colors hover:border-white/20 hover:bg-black/55 hover:text-white"
+          className="absolute right-2 bottom-2 z-20 inline-flex max-w-[85%] items-center gap-1.5 rounded-full border border-stage/10 bg-stage/10 px-3 py-1 text-xs text-stage/75 backdrop-blur-md transition-colors hover:border-stage/20 hover:bg-stage/20 hover:text-stage"
         >
           <SlidersHorizontal className="size-3 shrink-0" />
           <span className="truncate">{pillText}</span>
