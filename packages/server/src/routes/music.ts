@@ -27,6 +27,7 @@ import { logger } from '../utils/logger.js'
 import { readCoverResponse } from '../utils/coverResponse.js'
 import { Readable } from 'node:stream'
 import { z } from 'zod/v4'
+import { externalPlaylistRouter } from './externalPlaylist.js'
 
 const router: RouterType = Router()
 
@@ -562,5 +563,8 @@ router.get('/cover-proxy', async (req: Request, res: Response) => {
     }
   }
 })
+
+// 外部歌单导入（Spotify / Apple Music）：解析与跨平台曲目匹配，自带校验与限流
+router.use('/external-playlist', externalPlaylistRouter)
 
 export default router

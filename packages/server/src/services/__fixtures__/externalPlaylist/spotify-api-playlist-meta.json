@@ -1,0 +1,17 @@
+{
+  "id": "plApiPlaylistFixture01",
+  "type": "playlist",
+  "name": "API Road Trip",
+  "description": "Made for testing the Web API path",
+  "owner": {
+    "id": "api-curator-id",
+    "display_name": "API Curator"
+  },
+  "images": [
+    { "url": "https://i.scdn.co/image/api-playlist-cover", "width": 640, "height": 640 },
+    { "url": "https://i.scdn.co/image/api-playlist-cover-small", "width": 300, "height": 300 }
+  ],
+  "tracks": {
+    "total": 230
+  }
+}

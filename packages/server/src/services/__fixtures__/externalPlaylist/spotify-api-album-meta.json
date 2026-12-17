@@ -1,0 +1,11 @@
+{
+  "id": "4aawyAB9vmqN3uQ7FjRGTy",
+  "type": "album",
+  "name": "API Album",
+  "label": "Fixture Records",
+  "artists": [{ "name": "Main Artist" }, { "name": "Feature Guest" }],
+  "images": [{ "url": "https://i.scdn.co/image/api-album-cover", "width": 640, "height": 640 }],
+  "tracks": {
+    "total": 3
+  }
+}

@@ -1,0 +1,488 @@
+{
+  "items": [
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk201",
+        "name": "API Track 201",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 380000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk202",
+        "name": "API Track 202",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 381000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk203",
+        "name": "API Track 203",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 382000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk204",
+        "name": "API Track 204",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 383000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk205",
+        "name": "API Track 205",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 384000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk206",
+        "name": "API Track 206",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 385000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk207",
+        "name": "API Track 207",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 386000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk208",
+        "name": "API Track 208",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 387000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk209",
+        "name": "API Track 209",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 388000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk210",
+        "name": "API Track 210",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 389000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk211",
+        "name": "API Track 211",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 390000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk212",
+        "name": "API Track 212",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 391000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk213",
+        "name": "API Track 213",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 392000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk214",
+        "name": "API Track 214",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 393000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk215",
+        "name": "API Track 215",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 394000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk216",
+        "name": "API Track 216",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 395000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk217",
+        "name": "API Track 217",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 396000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk218",
+        "name": "API Track 218",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 397000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk219",
+        "name": "API Track 219",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 398000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk220",
+        "name": "API Track 220",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 399000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk221",
+        "name": "API Track 221",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 400000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk222",
+        "name": "API Track 222",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 401000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk223",
+        "name": "API Track 223",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 402000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk224",
+        "name": "API Track 224",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 403000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk225",
+        "name": "API Track 225",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 404000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk226",
+        "name": "API Track 226",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 405000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk227",
+        "name": "API Track 227",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 406000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk228",
+        "name": "API Track 228",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 407000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk229",
+        "name": "API Track 229",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 408000
+      }
+    },
+    {
+      "added_at": "2025-01-01T00:00:00Z",
+      "track": {
+        "id": "trk230",
+        "name": "API Track 230",
+        "artists": [
+          {
+            "name": "API Artist"
+          }
+        ],
+        "album": {
+          "name": "API Album"
+        },
+        "duration_ms": 409000
+      }
+    }
+  ],
+  "total": 230,
+  "limit": 100,
+  "offset": 200,
+  "next": null
+}

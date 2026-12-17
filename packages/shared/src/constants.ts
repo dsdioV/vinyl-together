@@ -33,6 +33,12 @@ export const LIMITS = {
   PERSISTENT_TTL_MAX_HOURS: 168,
 } as const
 
+/** 外部歌单（Spotify / Apple Music）单次解析最多返回的曲目数 */
+export const EXTERNAL_PLAYLIST_MAX_TRACKS = 200
+
+/** 外部曲目跨平台匹配单次批量请求的最多曲目数 */
+export const EXTERNAL_PLAYLIST_MATCH_BATCH_MAX = 10
+
 export const TIMING = {
   ROOM_GRACE_PERIOD_MS: 60_000,
   PLAYER_NEXT_DEBOUNCE_MS: 500,

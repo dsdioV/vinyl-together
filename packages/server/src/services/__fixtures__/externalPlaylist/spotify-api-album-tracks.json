@@ -1,0 +1,25 @@
+{
+  "items": [
+    {
+      "name": "Album Song One",
+      "artists": [{ "name": "Main Artist" }],
+      "duration_ms": 215000,
+      "track_number": 1
+    },
+    {
+      "name": "Album Song Two",
+      "artists": [{ "name": "Main Artist" }, { "name": "Feature Guest" }],
+      "duration_ms": 240500,
+      "track_number": 2
+    },
+    {
+      "name": "Album Song Three",
+      "duration_ms": 199999,
+      "track_number": 3
+    }
+  ],
+  "total": 3,
+  "limit": 50,
+  "offset": 0,
+  "next": null
+}
