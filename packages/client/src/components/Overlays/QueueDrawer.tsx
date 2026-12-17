@@ -8,7 +8,7 @@ import { filterQueueTracks } from '@/lib/queueFilter'
 import { usePlayerStore } from '@/stores/playerStore'
 import { useRoomStore } from '@/stores/roomStore'
 import { useSocketContext } from '@/providers/SocketProvider'
-import { orderQueueForPlayback, type Track } from '@music-together/shared'
+import { advanceRoundRobinOrder, orderQueueForPlayback, type Track } from '@music-together/shared'
 import { EVENTS } from '@music-together/shared'
 import { useHasHover } from '@/hooks/useHasHover'
 import { useIsMobile } from '@/hooks/useIsMobile'
@@ -64,6 +64,7 @@ export function QueueDrawer({ open, onOpenChange, onRemoveFromQueue, onReorderQu
   const songLikes = useRoomStore((s) => s.room?.songLikes ?? false)
   const roundRobin = useRoomStore((s) => s.room?.roundRobin ?? false)
   const lastPlayedRequester = useRoomStore((s) => s.room?.lastPlayedRequester)
+  const roundRobinOrder = useRoomStore((s) => s.room?.roundRobinOrder)
   const myId = storage.getUserId()
   const { socket } = useSocketContext()
   const isMobile = useIsMobile() // layout: Drawer direction, height
@@ -93,10 +94,16 @@ export function QueueDrawer({ open, onOpenChange, onRemoveFromQueue, onReorderQu
     const currentId = currentTrack?.id
     const currentInQueue = currentId ? queue.find((t) => t.id === currentId) : undefined
     const rest = currentInQueue ? queue.filter((t) => t.id !== currentId) : queue
-    // 真实切到下一首前会把当前曲目的点歌人记为「刚播完」；预览同样模拟这一步，
-    // 缺失时保留房间已有的 lastPlayedRequester（与 YouTube 预取、真实切歌一致）。
+    // 真实切到下一首前会把当前曲目的点歌人推进轮转队列；预览同样模拟这一步，
+    // 缺失时保留房间已有的轮转顺序（与 YouTube 预取、真实切歌一致）。
     const finishedRequester = currentTrack?.requestedBy?.trim()
     const upcomingLastPlayedRequester = finishedRequester || lastPlayedRequester
+    const upcomingRoundRobinOrder = advanceRoundRobinOrder(
+      roundRobinOrder,
+      rest,
+      finishedRequester,
+      lastPlayedRequester,
+    )
     // 轮流点歌始终用共享纯函数（与真实切歌/预取同源）；关闭时保留旧的赞序切换行为。
     const orderedRest =
       roundRobin || (songLikes && sortByLikes)
@@ -104,6 +111,7 @@ export function QueueDrawer({ open, onOpenChange, onRemoveFromQueue, onReorderQu
             roundRobin,
             songLikes,
             lastPlayedRequester: upcomingLastPlayedRequester,
+            roundRobinOrder: upcomingRoundRobinOrder,
             getLikeInfo: (trackId) => {
               const likes = trackLikes[trackId]
               const likedAt = trackLikeTimestamps[trackId]
@@ -119,6 +127,7 @@ export function QueueDrawer({ open, onOpenChange, onRemoveFromQueue, onReorderQu
     songLikes,
     sortByLikes,
     lastPlayedRequester,
+    roundRobinOrder,
     queue,
     trackLikes,
     trackLikeTimestamps,

@@ -36,6 +36,8 @@ export interface RoomData {
   roundRobin: boolean
   /** 刚播完歌曲的点歌人归一化昵称（用于轮流点歌轮转，缺失时保留原值） */
   lastPlayedRequester?: string
+  /** 轮流点歌的持久化点歌人轮转队列（按下一轮出场顺序排列） */
+  roundRobinOrder?: string[]
   /** 房间持久化：开启后即使无人也不会被自动删除 */
   persistent: boolean
   /** 持久化房间的 TTL（小时），0 = 永不清除，上限 168 小时 */

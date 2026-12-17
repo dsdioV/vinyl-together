@@ -133,6 +133,7 @@ interface UpstreamRequestOptions {
   headers?: Record<string, string>
   body?: string
   mapStatus?: (status: number) => ExternalPlaylistError
+  allowSafeRedirect?: (location: string) => string | null
 }
 
 function createFetchContext(deps: ExternalPlaylistDeps): FetchContext {
@@ -147,6 +148,7 @@ async function requestUpstream(
   ctx: FetchContext,
   url: string,
   options: UpstreamRequestOptions = {},
+  redirectsRemaining = 1,
 ): Promise<Response> {
   let response: Response
   try {
@@ -164,6 +166,13 @@ async function requestUpstream(
 
   const status = typeof response.status === 'number' ? response.status : 0
   if (response.type === 'opaqueredirect' || (status >= 300 && status < 400)) {
+    const location = response.headers?.get('location')?.trim()
+    if (redirectsRemaining > 0 && location && options.allowSafeRedirect) {
+      const nextUrl = options.allowSafeRedirect(location)
+      if (nextUrl && nextUrl !== url) {
+        return requestUpstream(ctx, nextUrl, options, redirectsRemaining - 1)
+      }
+    }
     throw upstreamUnavailableError()
   }
   if (status < 200 || status >= 300) {
@@ -1344,6 +1353,23 @@ async function fetchAppleMusicHtml(url: ExternalPlaylistUrl, ctx: FetchContext):
       'User-Agent': BROWSER_USER_AGENT,
       Accept: HTML_ACCEPT,
       'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+    },
+    allowSafeRedirect: (location) => {
+      try {
+        const resolved = new URL(location, url.canonicalUrl).toString()
+        const redirected = parseExternalPlaylistUrl(resolved)
+        if (
+          redirected &&
+          redirected.provider === 'apple-music' &&
+          redirected.kind === url.kind &&
+          redirected.id === url.id
+        ) {
+          return redirected.canonicalUrl
+        }
+      } catch {
+        return null
+      }
+      return null
     },
   })
   const html = await readResponseText(response)

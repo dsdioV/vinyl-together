@@ -264,6 +264,8 @@ export interface RoomState {
   roundRobin: boolean
   /** 刚播完歌曲的点歌人昵称（用于轮流点歌的轮转起点） */
   lastPlayedRequester?: string
+  /** 轮流点歌的持久化点歌人轮转队列（按下一轮出场顺序排列） */
+  roundRobinOrder?: string[]
   /** 点赞时间戳（最早点赞时间）：trackId → 时间戳 ms */
   trackLikeTimestamps?: Record<string, number>
   /** 房间持久化：开启后即使无人也不会被自动删除 */

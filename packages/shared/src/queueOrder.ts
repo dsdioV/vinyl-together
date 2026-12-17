@@ -17,8 +17,13 @@ export interface QueueOrderLikeInfo {
 export interface QueueOrderOptions {
   roundRobin: boolean
   songLikes: boolean
-  /** Requester who just finished playing; moved to the end of the rotation. */
+  /** Requester who just finished playing; used when no explicit roundRobinOrder is tracked. */
   lastPlayedRequester?: string
+  /**
+   * Persistent requester rotation ring maintained by the room across track
+   * transitions (including when a single-track requester leaves the queue).
+   */
+  roundRobinOrder?: readonly string[]
   getLikeInfo?: (trackId: string) => QueueOrderLikeInfo | undefined
 }
 
@@ -39,6 +44,107 @@ function normalizeRequester(value: string | undefined): string | null {
   return trimmed.length > 0 ? trimmed : null
 }
 
+function collectQueueRequesters(tracks: readonly QueueOrderTrack[]): string[] {
+  const requesters: string[] = []
+  for (const track of tracks) {
+    const requester = normalizeRequester(track.requestedBy)
+    if (requester !== null && !requesters.includes(requester)) {
+      requesters.push(requester)
+    }
+  }
+  return requesters
+}
+
+/**
+ * Advance the room's round-robin rotation ring after a track finishes playing.
+ *
+ * - Merges any previously tracked rotation order with requesters still present
+ *   in `remainingTracks`.
+ * - Moves `finishedRequester` to the end of the cycle (or performs a cyclic
+ *   shift after `finishedRequester` when no prior ring existed).
+ * - Prunes requesters with no remaining tracks so the ring stays bounded while
+ *   preserving the next-in-line cursor even after a 1-track requester exits.
+ */
+export function advanceRoundRobinOrder(
+  currentOrder: readonly string[] | undefined,
+  remainingTracks: readonly QueueOrderTrack[],
+  finishedRequester: string | undefined,
+  fallbackLastPlayed?: string,
+): string[] {
+  const remainingRequesters = collectQueueRequesters(remainingTracks)
+  if (remainingRequesters.length === 0) return []
+
+  const remainingSet = new Set(remainingRequesters)
+  const hadPriorOrder = Array.isArray(currentOrder) && currentOrder.some((r) => normalizeRequester(r) !== null)
+
+  let order: string[] = []
+  if (Array.isArray(currentOrder)) {
+    for (const raw of currentOrder) {
+      const normalized = normalizeRequester(raw)
+      if (normalized !== null && !order.includes(normalized)) {
+        order.push(normalized)
+      }
+    }
+  }
+  for (const requester of remainingRequesters) {
+    if (!order.includes(requester)) {
+      order.push(requester)
+    }
+  }
+
+  const finished = normalizeRequester(finishedRequester) ?? (!hadPriorOrder ? normalizeRequester(fallbackLastPlayed) : null)
+  if (finished !== null) {
+    const finishedIndex = order.indexOf(finished)
+    if (finishedIndex >= 0) {
+      if (hadPriorOrder) {
+        order.splice(finishedIndex, 1)
+        order.push(finished)
+      } else {
+        order = [...order.slice(finishedIndex + 1), ...order.slice(0, finishedIndex + 1)]
+      }
+    }
+  }
+
+  return order.filter((requester) => remainingSet.has(requester))
+}
+
+function resolveRotation(
+  tracks: readonly QueueOrderTrack[],
+  roundRobinOrder: readonly string[] | undefined,
+  lastPlayedRequester: string | undefined,
+): string[] {
+  const remainingRequesters = collectQueueRequesters(tracks)
+  if (remainingRequesters.length === 0) return []
+
+  const remainingSet = new Set(remainingRequesters)
+  const prior: string[] = []
+  if (Array.isArray(roundRobinOrder)) {
+    for (const raw of roundRobinOrder) {
+      const normalized = normalizeRequester(raw)
+      if (normalized !== null && remainingSet.has(normalized) && !prior.includes(normalized)) {
+        prior.push(normalized)
+      }
+    }
+  }
+
+  if (prior.length > 0) {
+    for (const requester of remainingRequesters) {
+      if (!prior.includes(requester)) prior.push(requester)
+    }
+    return prior
+  }
+
+  const lastPlayed = normalizeRequester(lastPlayedRequester)
+  if (lastPlayed !== null) {
+    const lastIndex = remainingRequesters.indexOf(lastPlayed)
+    if (lastIndex >= 0) {
+      return [...remainingRequesters.slice(lastIndex + 1), ...remainingRequesters.slice(0, lastIndex + 1)]
+    }
+  }
+
+  return remainingRequesters
+}
+
 function compareLikes<T extends QueueOrderTrack>(a: AnnotatedTrack<T>, b: AnnotatedTrack<T>): number {
   if (a.likes !== b.likes) return b.likes - a.likes
   // Missing timestamp counts as Infinity and sorts after every known time.
@@ -49,14 +155,14 @@ function compareLikes<T extends QueueOrderTrack>(a: AnnotatedTrack<T>, b: Annota
 /**
  * Order tracks for playback without mutating the input.
  *
- * Round-robin mode splits the queue into rounds: the first track each real
- * requester added is round 0, their second is round 1, and so on. Tracks with
- * no requester go to a separate tail bucket and never consume a round slot.
- * Rotation order is the requesters' first appearance in the current queue,
- * with `lastPlayedRequester` moved to the end.
- *
- * With `roundRobin: false` the legacy behaviour is preserved: optional
- * like-priority ordering, otherwise the original queue order.
+ * - `roundRobin: false`: legacy behaviour (optional like-priority ordering,
+ *   otherwise original queue order).
+ * - `roundRobin: true, songLikes: false`: fair cyclic round-robin across real
+ *   requesters; tracks without a requester trail at the end.
+ * - `roundRobin: true, songLikes: true`: likes descending first, then fair
+ *   round-robin among tracks with the same like count (within a requester's
+ *   same-like tracks, earliest liked takes the earlier round; tracks without a
+ *   requester sit at the tail of their own like tier).
  */
 export function orderQueueForPlayback<T extends QueueOrderTrack>(
   tracks: readonly T[],
@@ -64,8 +170,8 @@ export function orderQueueForPlayback<T extends QueueOrderTrack>(
 ): T[] {
   if (tracks.length === 0) return []
 
-  let annotated: AnnotatedTrack<T>[] = tracks.map((track, originalIndex) => {
-    const likeInfo = options.getLikeInfo?.(track.id)
+  const annotated: AnnotatedTrack<T>[] = tracks.map((track, originalIndex) => {
+    const likeInfo = options.songLikes ? options.getLikeInfo?.(track.id) : undefined
     return {
       track,
       originalIndex,
@@ -79,58 +185,55 @@ export function orderQueueForPlayback<T extends QueueOrderTrack>(
 
   if (!options.roundRobin) {
     if (!options.songLikes) return tracks.slice()
-    annotated = [...annotated].sort(compareLikes)
-    return annotated.map((entry) => entry.track)
+    return [...annotated].sort(compareLikes).map((entry) => entry.track)
   }
 
-  // Rotation order: real requesters by first appearance, last played moved last.
-  const rotation: string[] = []
-  for (const entry of annotated) {
-    if (entry.requester !== null && !rotation.includes(entry.requester)) {
-      rotation.push(entry.requester)
-    }
-  }
-  const lastPlayed = normalizeRequester(options.lastPlayedRequester)
-  if (lastPlayed !== null) {
-    const lastIndex = rotation.indexOf(lastPlayed)
-    if (lastIndex >= 0) {
-      rotation.splice(lastIndex, 1)
-      rotation.push(lastPlayed)
-    }
-  }
+  const rotation = resolveRotation(tracks, options.roundRobinOrder, options.lastPlayedRequester)
+  const rotationIndexByRequester = new Map<string, number>(rotation.map((requester, idx) => [requester, idx]))
 
-  const roundsByRequester = new Map<string, number>()
+  // Assign per-requester rounds within each like tier (single tier 0 when songLikes is off).
+  // Within the same requester + like tier, earliest liked takes the earlier round.
+  const buckets = new Map<string, AnnotatedTrack<T>[]>()
   for (const entry of annotated) {
     if (entry.requester === null) continue
-    const round = roundsByRequester.get(entry.requester) ?? 0
-    entry.round = round
-    roundsByRequester.set(entry.requester, round + 1)
-    entry.rotationIndex = rotation.indexOf(entry.requester)
+    entry.rotationIndex = rotationIndexByRequester.get(entry.requester) ?? rotation.length
+    const tierLikes = options.songLikes ? entry.likes : 0
+    const bucketKey = `${tierLikes}\0${entry.requester}`
+    const bucket = buckets.get(bucketKey)
+    if (bucket) bucket.push(entry)
+    else buckets.set(bucketKey, [entry])
   }
 
-  const withRequester = annotated.filter((entry) => entry.requester !== null)
-  const withoutRequester = annotated.filter((entry) => entry.requester === null)
-
-  withRequester.sort((a, b) => {
-    if (a.round !== b.round) return a.round - b.round
-    if (options.songLikes) {
-      const likeOrder = compareLikes(a, b)
-      // compareLikes falls back to original index, but rotation precedes it here.
-      if (a.likes !== b.likes) return likeOrder
-      if (a.likedAt !== b.likedAt) return likeOrder
+  for (const bucket of buckets.values()) {
+    if (options.songLikes && bucket.length > 1) {
+      bucket.sort((a, b) => {
+        if (a.likedAt !== b.likedAt) return a.likedAt < b.likedAt ? -1 : 1
+        return a.originalIndex - b.originalIndex
+      })
     }
-    if (a.rotationIndex !== b.rotationIndex) return a.rotationIndex - b.rotationIndex
+    bucket.forEach((entry, idx) => {
+      entry.round = idx
+    })
+  }
+
+  annotated.sort((a, b) => {
+    if (options.songLikes && a.likes !== b.likes) {
+      return b.likes - a.likes
+    }
+    const aHasRequester = a.requester !== null
+    const bHasRequester = b.requester !== null
+    if (aHasRequester !== bHasRequester) {
+      return aHasRequester ? -1 : 1
+    }
+    if (aHasRequester) {
+      if (a.round !== b.round) return a.round - b.round
+      if (a.rotationIndex !== b.rotationIndex) return a.rotationIndex - b.rotationIndex
+    }
+    if (options.songLikes && a.likedAt !== b.likedAt) {
+      return a.likedAt < b.likedAt ? -1 : 1
+    }
     return a.originalIndex - b.originalIndex
   })
 
-  withoutRequester.sort((a, b) => {
-    if (options.songLikes) {
-      const likeOrder = compareLikes(a, b)
-      if (a.likes !== b.likes) return likeOrder
-      if (a.likedAt !== b.likedAt) return likeOrder
-    }
-    return a.originalIndex - b.originalIndex
-  })
-
-  return [...withRequester, ...withoutRequester].map((entry) => entry.track)
+  return annotated.map((entry) => entry.track)
 }

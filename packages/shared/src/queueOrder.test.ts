@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { orderQueueForPlayback, type QueueOrderLikeInfo, type QueueOrderOptions } from './queueOrder.js'
+import {
+  advanceRoundRobinOrder,
+  orderQueueForPlayback,
+  type QueueOrderLikeInfo,
+  type QueueOrderOptions,
+} from './queueOrder.js'
 
 interface TestTrack {
   id: string
@@ -106,68 +111,121 @@ describe('orderQueueForPlayback round-robin', () => {
     expect(ids(orderQueueForPlayback(queue, options()))).toEqual(['a1', 'b1', 'a2', 'a3', 'default1', 'default2'])
   })
 
-  it('degrades to queue order for a single requester', () => {
+  it('rotates fairly across 3 and 4 requesters across consecutive turns without starving later users', () => {
+    function simulateFullPlayback(initial: TestTrack[]): string[] {
+      let queue = [...initial]
+      let roundRobinOrder: string[] | undefined
+      let lastPlayedRequester: string | undefined
+      const played: string[] = []
+
+      let current = queue.shift()!
+      played.push(current.id)
+      while (queue.length > 0) {
+        const finishedRequester = current.requestedBy?.trim()
+        roundRobinOrder = advanceRoundRobinOrder(roundRobinOrder, queue, finishedRequester, lastPlayedRequester)
+        if (finishedRequester) lastPlayedRequester = finishedRequester
+
+        const ordered = orderQueueForPlayback(queue, options({ roundRobinOrder, lastPlayedRequester }))
+        current = ordered[0]!
+        played.push(current.id)
+        queue = queue.filter((t) => t.id !== current.id)
+      }
+      return played
+    }
+
+    expect(
+      simulateFullPlayback([
+        track('a1', 'A'),
+        track('a2', 'A'),
+        track('a3', 'A'),
+        track('b1', 'B'),
+        track('b2', 'B'),
+        track('c1', 'C'),
+      ]),
+    ).toEqual(['a1', 'b1', 'c1', 'a2', 'b2', 'a3'])
+
+    expect(
+      simulateFullPlayback([
+        track('a1', 'A'),
+        track('a2', 'A'),
+        track('a3', 'A'),
+        track('b1', 'B'),
+        track('b2', 'B'),
+        track('c1', 'C'),
+        track('c2', 'C'),
+        track('d1', 'D'),
+      ]),
+    ).toEqual(['a1', 'b1', 'c1', 'd1', 'a2', 'b2', 'c2', 'a3'])
+
+    // Single-track requester (B) exits the queue after b1; cursor must still advance to C before A.
+    expect(
+      simulateFullPlayback([track('a1', 'A'), track('a2', 'A'), track('b1', 'B'), track('c1', 'C')]),
+    ).toEqual(['a1', 'b1', 'c1', 'a2'])
+  })
+
+  it('cyclically rotates after lastPlayedRequester even without a persistent ring', () => {
+    const queue = [track('a2', 'A'), track('a3', 'A'), track('b2', 'B'), track('c1', 'C')]
+    // B finished -> C comes next, not A.
+    expect(ids(orderQueueForPlayback(queue, options({ lastPlayedRequester: 'B' })))).toEqual(['c1', 'a2', 'b2', 'a3'])
+  })
+
+  it('degrades to queue order for a single requester when songLikes is off, and respects likes when songLikes is on', () => {
     const queue = [track('a1', 'A'), track('a2', 'A'), track('a3', 'A')]
 
     expect(ids(orderQueueForPlayback(queue, options()))).toEqual(['a1', 'a2', 'a3'])
     expect(
       ids(orderQueueForPlayback(queue, options({ songLikes: true, getLikeInfo: likeMap({ a3: 99, a1: 1 }) }))),
-    ).toEqual(['a1', 'a2', 'a3'])
+    ).toEqual(['a3', 'a1', 'a2'])
   })
 })
 
 describe('orderQueueForPlayback round-robin with songLikes', () => {
-  it('sorts by round first, then likes desc, then earliest like time', () => {
+  it('sorts by likes desc first, then round-robins tracks within the same like count', () => {
     const queue = [track('a1', 'A'), track('a2', 'A'), track('b1', 'B'), track('b2', 'B'), track('c1', 'C')]
     const likes = likeMap({
       a1: { count: 1, likedAt: 300 },
-      // a2 has more likes but is in round 1, so it stays behind every round-0 track.
+      // a2 has the most likes -> plays first regardless of round.
       a2: { count: 50, likedAt: 100 },
       b1: { count: 3, likedAt: 500 },
       b2: { count: 1, likedAt: 100 },
       c1: { count: 3, likedAt: 200 },
     })
 
-    // Round 0: b1/c1 have 3 likes (c1 liked earlier → first), then a1 with 1.
-    // Round 1: a2 has 50 likes, b2 has 1.
+    // 50 likes: a2; 3 likes (round-robin A->B->C): b1, c1; 1 like (round-robin): a1, b2.
     expect(ids(orderQueueForPlayback(queue, options({ songLikes: true, getLikeInfo: likes })))).toEqual([
-      'c1',
-      'b1',
-      'a1',
       'a2',
+      'b1',
+      'c1',
+      'a1',
       'b2',
     ])
   })
 
-  it('breaks like-count ties by earliest like time, then rotation order, then original queue order', () => {
+  it('prevents one requester from hogging consecutive slots inside the same like tier', () => {
     const queue = [
       track('a1', 'A'),
+      track('a2', 'A'),
       track('b1', 'B'),
       track('c1', 'C'),
-      track('a2', 'A'),
-      track('b2', 'B'),
-      track('c2', 'C'),
     ]
     const likes = likeMap({
-      // Round 0: c1 and a1 both have 2 likes; c1 was liked earlier.
-      a1: { count: 2, likedAt: 900 },
-      c1: { count: 2, likedAt: 100 },
-      // b1 has 2 likes but no timestamp (Infinity) → after c1 and a1.
-      b1: { count: 2 },
-      // Round 1: all have 1 like and no timestamp → rotation order A, B, C.
-      a2: { count: 1 },
-      b2: { count: 1 },
-      c2: { count: 1 },
+      a1: { count: 2, likedAt: 300 },
+      a2: { count: 2, likedAt: 100 }, // earlier liked -> A's round 0 within 2-like tier
+      b1: { count: 2, likedAt: 500 },
+      c1: { count: 0 },
     })
 
+    // 2-like tier: round 0 has a2 (A) and b1 (B), round 1 has a1 (A). Then 0-like tier: c1.
     expect(ids(orderQueueForPlayback(queue, options({ songLikes: true, getLikeInfo: likes })))).toEqual([
-      'c1',
-      'a1',
-      'b1',
       'a2',
-      'b2',
-      'c2',
+      'b1',
+      'a1',
+      'c1',
     ])
+    // If A just played, B goes first inside the 2-like tier.
+    expect(
+      ids(orderQueueForPlayback(queue, options({ songLikes: true, lastPlayedRequester: 'A', getLikeInfo: likes }))),
+    ).toEqual(['b1', 'a2', 'a1', 'c1'])
   })
 
   it('uses rotation order after a requester just finished when likes tie', () => {
@@ -179,7 +237,7 @@ describe('orderQueueForPlayback round-robin with songLikes', () => {
     ).toEqual(['b1', 'c1', 'a1', 'a2'])
   })
 
-  it('orders the requester-less tail bucket by likes, then earliest time, then original order', () => {
+  it('places requester-less tracks at the tail of their own like tier', () => {
     const queue = [
       track('a1', 'A'),
       track('loose1'),
@@ -197,11 +255,10 @@ describe('orderQueueForPlayback round-robin with songLikes', () => {
       loose4: { count: 2 },
     })
 
-    // Real requesters still occupy every round slot first; missing requester
-    // tracks form a trailing bucket sorted only by likes/time/original order.
+    // 100 likes: a1, b1 (rotation A->B); then 4 likes: loose3 (t=100), loose2 (t=400); 2 likes: loose4; 1 like: loose1.
     expect(ids(orderQueueForPlayback(queue, options({ songLikes: true, getLikeInfo: likes })))).toEqual([
-      'b1',
       'a1',
+      'b1',
       'loose3',
       'loose2',
       'loose4',
@@ -209,15 +266,15 @@ describe('orderQueueForPlayback round-robin with songLikes', () => {
     ])
   })
 
-  it('puts the missing-requester bucket last even when its tracks are heavily liked', () => {
-    const queue = [track('loose1'), track('a1', 'A'), track('loose2'), track('a2', 'A')]
-    const likes = likeMap({ loose1: { count: 99, likedAt: 1 }, loose2: { count: 50 }, a1: { count: 1 } })
+  it('respects higher likes on requester-less tracks while keeping 0-like ones at the very end', () => {
+    const queue = [track('loose0'), track('a1', 'A'), track('looseHot'), track('a2', 'A')]
+    const likes = likeMap({ looseHot: { count: 5, likedAt: 1 }, a1: { count: 1 } })
 
     expect(ids(orderQueueForPlayback(queue, options({ songLikes: true, getLikeInfo: likes })))).toEqual([
+      'looseHot',
       'a1',
       'a2',
-      'loose1',
-      'loose2',
+      'loose0',
     ])
   })
 })
@@ -279,7 +336,7 @@ describe('orderQueueForPlayback input safety', () => {
     const roundRobin = orderQueueForPlayback(frozen, options({ songLikes: true, getLikeInfo: likes }))
     const likesOnly = orderQueueForPlayback(frozen, { roundRobin: false, songLikes: true, getLikeInfo: likes })
 
-    expect(roundRobin.map((t) => t.id)).toEqual(['a1', 'b1', 'a2'])
+    expect(roundRobin.map((t) => t.id)).toEqual(['a2', 'a1', 'b1'])
     expect(likesOnly.map((t) => t.id)).toEqual(['a2', 'a1', 'b1'])
     expect(queue).toEqual(snapshot)
     expect(queue).not.toBe(roundRobin)

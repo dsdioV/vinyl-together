@@ -1,6 +1,6 @@
 import { useSocketContext } from '@/providers/SocketProvider'
 import { useRoomStore } from '@/stores/roomStore'
-import { EVENTS } from '@music-together/shared'
+import { EVENTS, advanceRoundRobinOrder } from '@music-together/shared'
 import type { DefaultQueueDelta, DefaultQueueTrackRef, PlayedTrack, QueueDelta, Track } from '@music-together/shared'
 import { useEffect } from 'react'
 
@@ -23,13 +23,18 @@ export function useQueueSync() {
           break
         case 'remove': {
           const removeSet = new Set(delta.trackIds)
-          // 当前曲目被移出即真实切歌已经开始：服务端会先把它的点歌人记为
-          // lastPlayedRequester 再选下一首，这里同步镜像以便队列预览轮转一致。
+          const nextQueue = queue.filter((t) => !removeSet.has(t.id))
+          // 当前曲目被移出即真实切歌已经开始：服务端会推进轮转顺序再选下一首，
+          // 这里同步镜像以便队列预览在 PLAYER_PLAY 到达前也保持一致。
           const finished = room.currentTrack && removeSet.has(room.currentTrack.id)
           const finishedRequester = finished ? room.currentTrack?.requestedBy?.trim() : ''
+          const nextRoundRobinOrder = finished
+            ? advanceRoundRobinOrder(room.roundRobinOrder, nextQueue, finishedRequester, room.lastPlayedRequester)
+            : undefined
           useRoomStore.getState().updateRoom({
-            queue: queue.filter((t) => !removeSet.has(t.id)),
+            queue: nextQueue,
             ...(finishedRequester ? { lastPlayedRequester: finishedRequester } : {}),
+            ...(nextRoundRobinOrder !== undefined ? { roundRobinOrder: nextRoundRobinOrder } : {}),
           })
           break
         }

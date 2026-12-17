@@ -7,7 +7,7 @@ import type {
   ScheduledPlayState,
   Track,
 } from '@music-together/shared'
-import { EVENTS, ERROR_CODE, LIMITS, NTP } from '@music-together/shared'
+import { EVENTS, ERROR_CODE, LIMITS, NTP, advanceRoundRobinOrder } from '@music-together/shared'
 import { roomRepo } from '../repositories/roomRepository.js'
 import { nanoid } from 'nanoid'
 import { musicProvider } from './musicProvider.js'
@@ -560,6 +560,7 @@ async function _playTrackInRoom(io: TypedServer, roomId: string, track: Track): 
   io.to(roomId).emit(EVENTS.PLAYER_PLAY, {
     track: resolved,
     playState: scheduled(room.playState, roomId, scheduleTime),
+    ...(room.roundRobinOrder ? { roundRobinOrder: [...room.roundRobinOrder] } : {}),
   })
 
   // 通知大厅用户当前播放曲目变化
@@ -609,9 +610,19 @@ export function pickUpcomingTrack(room: RoomData, simulatedQueue: Track[]): Trac
   if (simulatedQueue.length === 0) return null
 
   if (room.autoRemovePlayed && (room.roundRobin || room.songLikes)) {
-    // 模拟真实切歌：先把当前曲目点歌人 trim 后写入 lastPlayedRequester（缺失则保留原值）。
+    // 模拟真实切歌：先把当前曲目点歌人推进轮转队列并更新 lastPlayedRequester（缺失则保留原值）。
     const finishedRequester = room.currentTrack?.requestedBy?.trim()
-    const simulatedRoom = finishedRequester ? { ...room, lastPlayedRequester: finishedRequester } : room
+    const simulatedRoundRobinOrder = advanceRoundRobinOrder(
+      room.roundRobinOrder,
+      simulatedQueue,
+      finishedRequester,
+      room.lastPlayedRequester,
+    )
+    const simulatedRoom = {
+      ...room,
+      ...(finishedRequester ? { lastPlayedRequester: finishedRequester } : {}),
+      roundRobinOrder: simulatedRoundRobinOrder,
+    }
     return queueService.orderQueueTracksForRoom(simulatedRoom, simulatedQueue)[0] ?? null
   }
 
@@ -890,9 +901,15 @@ async function _executePlayNext(
     io.to(roomId).emit(EVENTS.QUEUE_UPDATED, { type: 'remove', trackIds: [currentTrack.id] })
   }
 
-  // 记录刚播完歌曲的点歌人，供轮流点歌决定下一轮起点。
-  // trim 后为空视为缺失，保留原值。
+  // 记录刚播完歌曲的点歌人并推进持久化轮转队列，供轮流点歌决定下一轮起点。
+  // trim 后为空视为缺失，保留原 lastPlayedRequester 与轮转游标。
   const finishedRequester = currentTrack?.requestedBy?.trim()
+  room.roundRobinOrder = advanceRoundRobinOrder(
+    room.roundRobinOrder,
+    room.queue,
+    finishedRequester,
+    room.lastPlayedRequester,
+  )
   if (finishedRequester) {
     room.lastPlayedRequester = finishedRequester
   }
@@ -1086,6 +1103,7 @@ export async function syncPlaybackToSocket(
         serverTimestamp: scheduleTime,
         serverTimeToExecute: scheduleTime,
       },
+      ...(room.roundRobinOrder ? { roundRobinOrder: [...room.roundRobinOrder] } : {}),
     })
   } else if (isAloneInRoom && room.queue.length > 0) {
     // No current track but queue has items → start playing from queue

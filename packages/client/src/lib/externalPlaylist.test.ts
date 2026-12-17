@@ -3,7 +3,12 @@ import type { ExternalPlaylistResult, ExternalTrackMatchResult } from '@music-to
 
 vi.mock('@/lib/config', () => ({ SERVER_URL: 'http://server.test' }))
 
-import { mapWithConcurrency, matchExternalPlaylistTrack, parseExternalPlaylist } from './externalPlaylist'
+import {
+  mapWithConcurrency,
+  matchExternalPlaylistTrack,
+  matchExternalPlaylistTracksBatch,
+  parseExternalPlaylist,
+} from './externalPlaylist'
 
 const sampleTrack = {
   title: '晴天',
@@ -72,6 +77,34 @@ describe('external playlist API helpers', () => {
       track: sampleTrack,
       preferredSources: ['netease', 'youtube'],
     })
+  })
+
+  it('posts a batch of tracks to /match and returns the matches array', async () => {
+    const secondTrack = { title: '稻香', artist: ['周杰伦'], album: '魔杰座', duration: 223 }
+    const matches: ExternalTrackMatchResult[] = [
+      { track: null, confidence: 'unmatched', score: 0, candidates: [] },
+      { track: null, confidence: 'unmatched', score: 0, candidates: [] },
+    ]
+    fetchMock.mockResolvedValue(jsonResponse({ matches }))
+
+    await expect(matchExternalPlaylistTracksBatch([sampleTrack, secondTrack], ['netease', 'youtube'])).resolves.toEqual(
+      matches,
+    )
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('http://server.test/api/music/external-playlist/match')
+    expect(init.method).toBe('POST')
+    expect(init.credentials).toBe('include')
+    expect(JSON.parse(String(init.body))).toEqual({
+      tracks: [sampleTrack, secondTrack],
+      preferredSources: ['netease', 'youtube'],
+    })
+  })
+
+  it('returns an empty array without calling fetch for an empty batch', async () => {
+    await expect(matchExternalPlaylistTracksBatch([], ['netease'])).resolves.toEqual([])
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('throws the server error message for a non-2xx JSON response', async () => {

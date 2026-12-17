@@ -20,6 +20,7 @@ export function toPublicRoomState(data: RoomData): RoomState {
     songLikes: data.songLikes,
     roundRobin: data.roundRobin,
     lastPlayedRequester: data.lastPlayedRequester,
+    ...(data.roundRobinOrder ? { roundRobinOrder: [...data.roundRobinOrder] } : {}),
     trackLikeTimestamps: Object.fromEntries(data.trackLikeTimestamps),
     persistent: data.persistent,
     persistentTtlHours: data.persistentTtlHours,

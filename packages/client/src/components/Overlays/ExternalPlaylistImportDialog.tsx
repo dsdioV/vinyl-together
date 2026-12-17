@@ -5,20 +5,24 @@ import {
   ResponsiveDialog,
   ResponsiveDialogBody,
   ResponsiveDialogContent,
-  ResponsiveDialogFooter,
   ResponsiveDialogHeader,
   ResponsiveDialogTitle,
 } from '@/components/ui/responsive-dialog'
 import { emitInChunks } from '@/lib/batchQueueAdd'
 import { dedupeRefs, restoreSnapshotToRoom } from '@/lib/defaultQueueArchive'
-import { mapWithConcurrency, matchExternalPlaylistTrack, parseExternalPlaylist } from '@/lib/externalPlaylist'
+import {
+  mapWithConcurrency,
+  matchExternalPlaylistTrack,
+  matchExternalPlaylistTracksBatch,
+  parseExternalPlaylist,
+} from '@/lib/externalPlaylist'
 import { formatDuration } from '@/lib/format'
 import { PLATFORM_ACTIVE, PLATFORM_SHORT_LABELS, PLATFORM_TEXT } from '@/lib/platform'
 import { cn, toQueueTrackInput } from '@/lib/utils'
 import { AbilityContext } from '@/providers/AbilityProvider'
 import { useSocketContext } from '@/providers/SocketProvider'
 import { useRoomStore } from '@/stores/roomStore'
-import { EVENTS } from '@music-together/shared'
+import { EVENTS, LIMITS } from '@music-together/shared'
 import type {
   DefaultQueueTrackRef,
   ExternalPlaylistResult,
@@ -63,6 +67,8 @@ const SOURCE_PRESETS: readonly SourcePreset[] = [
   { id: 'youtube', label: 'YouTube 优先', sources: ['youtube', 'netease', 'tencent', 'kugou'] },
 ]
 const DEFAULT_PRESET_ID: PresetId = 'netease'
+/** 单次批量匹配曲目数：低于服务端上限 10，兼顾进度刷新与避免触碰限流 */
+const BATCH_MATCH_SIZE = 5
 
 function getPresetSources(id: PresetId): readonly MusicSource[] {
   return SOURCE_PRESETS.find((preset) => preset.id === id)?.sources ?? SOURCE_PRESETS[0].sources
@@ -95,6 +101,14 @@ function createPendingRows(tracks: readonly ExternalPlaylistTrack[]): MatchRow[]
 
 function patchRow(rows: MatchRow[], index: number, patch: Partial<MatchRow>): MatchRow[] {
   return rows.map((row, i) => (i === index ? { ...row, ...patch } : row))
+}
+
+function patchRows(rows: MatchRow[], updates: ReadonlyMap<number, Partial<MatchRow>>): MatchRow[] {
+  if (updates.size === 0) return rows
+  return rows.map((row, i) => {
+    const patch = updates.get(i)
+    return patch ? { ...row, ...patch } : row
+  })
 }
 
 /** 匹配成功后的行状态：精准/模糊默认勾选，未匹配不勾选 */
@@ -175,6 +189,14 @@ function ConfidenceBadge({ confidence }: { confidence: ExternalTrackMatchConfide
   )
 }
 
+export interface ExternalPlaylistImportPanelProps {
+  /** 面板是否处于激活生命周期；变为 false 时中止请求并重置状态 */
+  active: boolean
+  initialUrl?: string
+  onImported?: () => void
+  onSearchTrack?: (query: string, preferredSource: MusicSource) => void
+}
+
 export interface ExternalPlaylistImportDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -182,12 +204,12 @@ export interface ExternalPlaylistImportDialogProps {
   onSearchTrack?: (query: string, preferredSource: MusicSource) => void
 }
 
-export function ExternalPlaylistImportDialog({
-  open,
-  onOpenChange,
+export function ExternalPlaylistImportPanel({
+  active,
   initialUrl,
+  onImported,
   onSearchTrack,
-}: ExternalPlaylistImportDialogProps) {
+}: ExternalPlaylistImportPanelProps) {
   const [urlInput, setUrlInput] = useState('')
   const [parsePhase, setParsePhase] = useState<ParsePhase>('idle')
   const [parseError, setParseError] = useState<string | null>(null)
@@ -259,7 +281,7 @@ export function ExternalPlaylistImportDialog({
           setParsePhase('ready')
         } catch (error) {
           if (isAbortError(error) || controller.signal.aborted || parseTokenRef.current !== token) return
-          const message = errorMessage(error, '外部歌单解析失败，请稍后重试')
+          const message = errorMessage(error, '歌单解析失败，请稍后重试')
           setParsePhase('error')
           setParseError(message)
           toast.error(message)
@@ -271,9 +293,9 @@ export function ExternalPlaylistImportDialog({
     [abortActiveRequests],
   )
 
-  // 打开且带初始链接时自动解析；关闭或卸载时中止全部请求并重置
+  // 关闭或卸载时中止全部请求并重置
   useEffect(() => {
-    if (!open) {
+    if (!active) {
       abortActiveRequests()
       parseTokenRef.current += 1
       matchRunIdRef.current += 1
@@ -287,45 +309,70 @@ export function ExternalPlaylistImportDialog({
       setImportingDefault(false)
       return
     }
-    const url = initialUrl?.trim()
-    if (url) {
-      setUrlInput(url)
-      startParse(url)
-    }
     return () => {
       abortActiveRequests()
     }
-  }, [open, initialUrl, abortActiveRequests, startParse])
+  }, [active, abortActiveRequests])
 
-  // 受控并发匹配：歌单就绪后自动开始；切换音源优先级时从头重跑
+  // 激活且带初始链接时自动解析（支持已打开状态下再次粘贴新链接）
   useEffect(() => {
-    if (!open || !playlist) return
+    if (!active) return
+    const url = initialUrl?.trim()
+    if (!url) return
+    setUrlInput(url)
+    startParse(url)
+  }, [active, initialUrl, startParse])
+
+  // 受控批量并发匹配：歌单就绪后自动开始；切换音源优先级时从头重跑
+  useEffect(() => {
+    if (!active || !playlist) return
     const controller = new AbortController()
     matchControllerRef.current = controller
     const runId = ++matchRunIdRef.current
     abortRetries()
     setRows(createPendingRows(playlist.tracks))
 
+    const chunks: Array<{ indices: number[]; tracks: ExternalPlaylistTrack[] }> = []
+    for (let start = 0; start < playlist.tracks.length; start += BATCH_MATCH_SIZE) {
+      const tracks = playlist.tracks.slice(start, start + BATCH_MATCH_SIZE)
+      const indices = tracks.map((_, offset) => start + offset)
+      chunks.push({ indices, tracks })
+    }
+
     void (async () => {
       try {
         await mapWithConcurrency(
-          playlist.tracks,
-          async (externalTrack, index) => {
+          chunks,
+          async (chunk) => {
             if (controller.signal.aborted || matchRunIdRef.current !== runId) return
-            setRows((prev) => patchRow(prev, index, { status: 'matching', error: null }))
+            const matchingUpdates = new Map<number, Partial<MatchRow>>()
+            for (const index of chunk.indices) {
+              matchingUpdates.set(index, { status: 'matching', error: null })
+            }
+            setRows((prev) => patchRows(prev, matchingUpdates))
             try {
-              const result = await matchExternalPlaylistTrack(externalTrack, preferredSources, controller.signal)
+              const results = await matchExternalPlaylistTracksBatch(chunk.tracks, preferredSources, controller.signal)
               if (controller.signal.aborted || matchRunIdRef.current !== runId) return
-              setRows((prev) => patchRow(prev, index, donePatch(result)))
+              const doneUpdates = new Map<number, Partial<MatchRow>>()
+              chunk.indices.forEach((index, offset) => {
+                const result = results[offset]
+                doneUpdates.set(index, result ? donePatch(result) : errorPatch(new Error('匹配结果缺失，请重试')))
+              })
+              setRows((prev) => patchRows(prev, doneUpdates))
             } catch (error) {
               if (controller.signal.aborted || matchRunIdRef.current !== runId) {
                 if (isAbortError(error)) throw error
                 return
               }
-              setRows((prev) => patchRow(prev, index, errorPatch(error)))
+              const errPatch = errorPatch(error)
+              const errUpdates = new Map<number, Partial<MatchRow>>()
+              for (const index of chunk.indices) {
+                errUpdates.set(index, errPatch)
+              }
+              setRows((prev) => patchRows(prev, errUpdates))
             }
           },
-          { concurrency: 3, signal: controller.signal },
+          { concurrency: 2, signal: controller.signal },
         )
       } catch (error) {
         // 取消导致的拒绝静默忽略；其余异常只提示一次，不覆盖各行状态
@@ -339,7 +386,7 @@ export function ExternalPlaylistImportDialog({
       abortRetries()
       if (matchControllerRef.current === controller) matchControllerRef.current = null
     }
-  }, [open, playlist, preferredSources, abortRetries])
+  }, [active, playlist, preferredSources, abortRetries])
 
   const handleRetryRow = (index: number) => {
     if (!playlist) return
@@ -378,7 +425,6 @@ export function ExternalPlaylistImportDialog({
   const handleGoSearch = (external: ExternalPlaylistTrack) => {
     const query = `${external.title} ${external.artist[0] ?? ''}`.trim()
     onSearchTrack?.(query, preferredSources[0] ?? 'netease')
-    onOpenChange(false)
   }
 
   const handleToggleChecked = (index: number, checked: boolean) => {
@@ -407,17 +453,32 @@ export function ExternalPlaylistImportDialog({
       toast.error('请先勾选要导入的歌曲')
       return
     }
+    const room = useRoomStore.getState().room
+    const currentQueueLength = room?.queue.length ?? 0
+    const maxQueueSize = room?.maxQueueSize ?? LIMITS.QUEUE_MAX_SIZE_DEFAULT
+    const remaining = Math.max(0, maxQueueSize - currentQueueLength)
+    if (remaining === 0) {
+      toast.error(`当前播放队列已满（上限 ${maxQueueSize} 首）`)
+      return
+    }
+    const toImport = selectedTracks.slice(0, remaining)
+    const dropped = selectedTracks.length - toImport.length
+
     setImportingQueue(true)
     try {
       const playlistName = playlist?.name
-      await emitInChunks(selectedTracks, (chunk, index) => {
+      await emitInChunks(toImport, (chunk, index) => {
         socket.emit(EVENTS.QUEUE_ADD_BATCH, {
           tracks: chunk.map(toQueueTrackInput),
           ...(index === 0 && playlistName ? { playlistName } : {}),
         })
       })
-      toast.success(`已导入 ${selectedTracks.length} 首歌曲到当前队列`)
-      onOpenChange(false)
+      if (dropped > 0) {
+        toast.warning(`已导入 ${toImport.length} 首歌曲到当前队列，${dropped} 首超出队列容量（上限 ${maxQueueSize} 首）`)
+      } else {
+        toast.success(`已导入 ${toImport.length} 首歌曲到当前队列`)
+      }
+      onImported?.()
     } catch (error) {
       toast.error(`导入当前队列失败：${errorMessage(error, '未知错误')}`)
     } finally {
@@ -462,7 +523,7 @@ export function ExternalPlaylistImportDialog({
       } else {
         toast.success(parts.join('，'))
       }
-      onOpenChange(false)
+      onImported?.()
     } catch (error) {
       toast.error(`加入默认播放列表失败：${errorMessage(error, '未知错误')}`)
     } finally {
@@ -504,42 +565,31 @@ export function ExternalPlaylistImportDialog({
     : ''
 
   return (
-    <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
-      <ResponsiveDialogContent className="flex h-[90vh] flex-col gap-0 overflow-hidden p-0 sm:h-auto sm:max-h-[85vh] sm:max-w-3xl">
-        <ResponsiveDialogHeader className="shrink-0 gap-1 border-b px-4 py-3 pr-12 text-left sm:gap-1.5 sm:px-6 sm:py-4 sm:pr-14">
-          <ResponsiveDialogTitle className="flex items-center gap-2 text-base sm:text-lg">
-            <Link2 className="text-primary h-5 w-5 shrink-0" />
-            导入外部歌单
-          </ResponsiveDialogTitle>
-          <p className="text-muted-foreground text-xs sm:text-sm">
-            粘贴 Spotify 或 Apple Music 的歌单 / 专辑链接，自动匹配可播放歌曲后导入。
-          </p>
-        </ResponsiveDialogHeader>
-
-        <ResponsiveDialogBody className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden px-4 py-3 sm:px-6 sm:py-4">
-          <form
-            className="flex shrink-0 flex-col gap-2 sm:flex-row"
-            onSubmit={(event) => {
-              event.preventDefault()
-              startParse(urlInput)
-            }}
-          >
-            <Input
-              value={urlInput}
-              onChange={(event) => setUrlInput(event.target.value)}
-              placeholder="粘贴 Spotify 或 Apple Music 歌单 / 专辑链接"
-              aria-label="外部歌单链接"
-              className="h-10 flex-1 text-sm sm:h-9"
-              disabled={parsing}
-              autoComplete="off"
-              inputMode="url"
-              spellCheck={false}
-            />
-            <Button type="submit" disabled={parsing} className="h-10 shrink-0 sm:h-9" aria-label="解析外部歌单链接">
-              {parsing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
-              {parsing ? '解析中…' : '解析'}
-            </Button>
-          </form>
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+        <form
+          className="flex shrink-0 flex-col gap-2 sm:flex-row"
+          onSubmit={(event) => {
+            event.preventDefault()
+            startParse(urlInput)
+          }}
+        >
+          <Input
+            value={urlInput}
+            onChange={(event) => setUrlInput(event.target.value)}
+            placeholder="粘贴 Spotify 或 Apple Music 歌单 / 专辑链接"
+            aria-label="其它平台歌单链接"
+            className="h-10 flex-1 text-sm sm:h-9"
+            disabled={parsing}
+            autoComplete="off"
+            inputMode="url"
+            spellCheck={false}
+          />
+          <Button type="submit" disabled={parsing} className="h-10 shrink-0 sm:h-9" aria-label="解析歌单链接">
+            {parsing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
+            {parsing ? '解析中…' : '解析'}
+          </Button>
+        </form>
 
           {parsePhase === 'error' && parseError && (
             <div
@@ -881,38 +931,76 @@ export function ExternalPlaylistImportDialog({
               )}
             </div>
           )}
-        </ResponsiveDialogBody>
+      </div>
 
-        <ResponsiveDialogFooter className="flex shrink-0 flex-col gap-2 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-3">
-          <div className="text-muted-foreground text-sm">
-            已选 <span className="text-foreground font-semibold">{selectedTracks.length}</span> 首
-          </div>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+      <div className="flex shrink-0 flex-col gap-2 border-t pt-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="text-muted-foreground text-sm">
+          已选 <span className="text-foreground font-semibold">{selectedTracks.length}</span> 首
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <Button
+            type="button"
+            className="h-10 w-full sm:h-9 sm:w-auto"
+            disabled={selectedTracks.length === 0 || importingQueue || importingDefault}
+            onClick={() => void handleImportToQueue()}
+            aria-label="导入到当前队列"
+          >
+            {importingQueue ? <Loader2 className="h-4 w-4 animate-spin" /> : <ListPlus className="h-4 w-4" />}
+            {importingQueue ? '导入中…' : '导入到当前队列'}
+          </Button>
+          {canAddToDefault && (
             <Button
               type="button"
+              variant="outline"
               className="h-10 w-full sm:h-9 sm:w-auto"
               disabled={selectedTracks.length === 0 || importingQueue || importingDefault}
-              onClick={() => void handleImportToQueue()}
-              aria-label="导入到当前队列"
+              onClick={() => void handleAddToDefault()}
+              aria-label="加入默认播放列表"
             >
-              {importingQueue ? <Loader2 className="h-4 w-4 animate-spin" /> : <ListPlus className="h-4 w-4" />}
-              {importingQueue ? '导入中…' : '导入到当前队列'}
+              {importingDefault ? <Loader2 className="h-4 w-4 animate-spin" /> : <BookmarkPlus className="h-4 w-4" />}
+              {importingDefault ? '加入中…' : '加入默认播放列表'}
             </Button>
-            {canAddToDefault && (
-              <Button
-                type="button"
-                variant="outline"
-                className="h-10 w-full sm:h-9 sm:w-auto"
-                disabled={selectedTracks.length === 0 || importingQueue || importingDefault}
-                onClick={() => void handleAddToDefault()}
-                aria-label="加入默认播放列表"
-              >
-                {importingDefault ? <Loader2 className="h-4 w-4 animate-spin" /> : <BookmarkPlus className="h-4 w-4" />}
-                {importingDefault ? '加入中…' : '加入默认播放列表'}
-              </Button>
-            )}
-          </div>
-        </ResponsiveDialogFooter>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function ExternalPlaylistImportDialog({
+  open,
+  onOpenChange,
+  initialUrl,
+  onSearchTrack,
+}: ExternalPlaylistImportDialogProps) {
+  return (
+    <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
+      <ResponsiveDialogContent className="flex h-[90vh] flex-col gap-0 overflow-hidden p-0 sm:h-auto sm:max-h-[85vh] sm:max-w-3xl">
+        <ResponsiveDialogHeader className="shrink-0 gap-1 border-b px-4 py-3 pr-12 text-left sm:gap-1.5 sm:px-6 sm:py-4 sm:pr-14">
+          <ResponsiveDialogTitle className="flex items-center gap-2 text-base sm:text-lg">
+            <Link2 className="text-primary h-5 w-5 shrink-0" />
+            导入其它平台歌单
+          </ResponsiveDialogTitle>
+          <p className="text-muted-foreground text-xs sm:text-sm">
+            粘贴 Spotify 或 Apple Music 的歌单 / 专辑链接，自动匹配可播放歌曲后导入。
+          </p>
+        </ResponsiveDialogHeader>
+
+        <ResponsiveDialogBody className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 py-3 sm:px-6 sm:py-4">
+          <ExternalPlaylistImportPanel
+            active={open}
+            initialUrl={initialUrl}
+            onImported={() => onOpenChange(false)}
+            onSearchTrack={
+              onSearchTrack
+                ? (query, preferredSource) => {
+                    onSearchTrack(query, preferredSource)
+                    onOpenChange(false)
+                  }
+                : undefined
+            }
+          />
+        </ResponsiveDialogBody>
       </ResponsiveDialogContent>
     </ResponsiveDialog>
   )

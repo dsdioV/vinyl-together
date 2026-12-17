@@ -167,6 +167,7 @@ export function orderQueueTracksForRoom(room: RoomData, tracks: readonly Track[]
     roundRobin: room.roundRobin && room.autoRemovePlayed,
     songLikes: room.songLikes && room.autoRemovePlayed,
     lastPlayedRequester: room.lastPlayedRequester,
+    roundRobinOrder: room.roundRobinOrder,
     getLikeInfo: (trackId) => getLikeInfo(room, trackId),
   })
 }

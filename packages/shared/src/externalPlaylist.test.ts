@@ -116,6 +116,55 @@ describe('parseExternalPlaylistUrl — Apple Music', () => {
     })
   })
 
+  const APPLE_ORIGIN = ['https:', '', 'music.apple.com'].join('/')
+
+  it('parses percent-encoded CJK and Unicode album/playlist slugs', () => {
+    const encodedSlug = encodeURIComponent('叶惠美')
+    expect(parseExternalPlaylistUrl(`${APPLE_ORIGIN}/cn/album/${encodedSlug}/535723770`)).toEqual({
+      provider: 'apple-music',
+      kind: 'album',
+      id: '535723770',
+      country: 'cn',
+      slug: encodedSlug,
+      canonicalUrl: `${APPLE_ORIGIN}/cn/album/${encodedSlug}/535723770`,
+    })
+    expect(parseExternalPlaylistUrl(`${APPLE_ORIGIN}/cn/album/叶惠美/535723770`)).toEqual({
+      provider: 'apple-music',
+      kind: 'album',
+      id: '535723770',
+      country: 'cn',
+      slug: encodedSlug,
+      canonicalUrl: `${APPLE_ORIGIN}/cn/album/${encodedSlug}/535723770`,
+    })
+    expect(
+      parseExternalPlaylistUrl(`${APPLE_ORIGIN}/us/playlist/${encodeURIComponent('chill mix')}/pl.u-abc123XYZ`),
+    ).toEqual({
+      provider: 'apple-music',
+      kind: 'playlist',
+      id: 'pl.u-abc123XYZ',
+      country: 'us',
+      slug: 'chill%20mix',
+      canonicalUrl: `${APPLE_ORIGIN}/us/playlist/chill%20mix/pl.u-abc123XYZ`,
+    })
+  })
+
+  it('parses slugless Apple Music album and playlist share links', () => {
+    expect(parseExternalPlaylistUrl(`${APPLE_ORIGIN}/us/album/1234567890`)).toEqual({
+      provider: 'apple-music',
+      kind: 'album',
+      id: '1234567890',
+      country: 'us',
+      canonicalUrl: `${APPLE_ORIGIN}/us/album/1234567890`,
+    })
+    expect(parseExternalPlaylistUrl(`${APPLE_ORIGIN}/cn/playlist/pl.u-abc123XYZ?l=zh-Hans`)).toEqual({
+      provider: 'apple-music',
+      kind: 'playlist',
+      id: 'pl.u-abc123XYZ',
+      country: 'cn',
+      canonicalUrl: `${APPLE_ORIGIN}/cn/playlist/pl.u-abc123XYZ`,
+    })
+  })
+
   it.each([
     ['http scheme', 'http://music.apple.com/us/album/foo/1234567890'],
     ['look-alike host', 'https://music.apple.com.evil.example/us/album/foo/1234567890'],
@@ -129,9 +178,13 @@ describe('parseExternalPlaylistUrl — Apple Music', () => {
     ['song kind', 'https://music.apple.com/us/song/foo/1234567890'],
     ['artist kind', 'https://music.apple.com/us/artist/foo/1234567890'],
     ['missing id', 'https://music.apple.com/us/album/foo/'],
-    ['missing slug', 'https://music.apple.com/us/album/1234567890'],
+    ['non-numeric album id', `${APPLE_ORIGIN}/us/album/foo/not-numeric`],
+    ['short album id', `${APPLE_ORIGIN}/us/album/123`],
+    ['invalid playlist id', `${APPLE_ORIGIN}/us/playlist/foo/1234567890`],
     ['extra segment', 'https://music.apple.com/us/album/foo/1234567890/extra'],
-    ['percent-encoded slug', 'https://music.apple.com/us/album/foo%20bar/1234567890'],
+    ['encoded slash in slug', `${APPLE_ORIGIN}/us/album/foo%2Fbar/1234567890`],
+    ['encoded dot-dot slug', `${APPLE_ORIGIN}/us/album/%2e%2e/1234567890`],
+    ['malformed percent encoding', `${APPLE_ORIGIN}/us/album/%E0%A4%A/1234567890`],
     ['slash in slug', 'https://music.apple.com/us/album/foo/bar/1234567890'],
     ['dot-dot segment', 'https://music.apple.com/us/album/../1234567890'],
   ])('rejects Apple Music %s', (_label, input) => {

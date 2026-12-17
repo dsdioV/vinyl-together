@@ -20,13 +20,13 @@ import { usePlatformAutoSwitch } from '@/hooks/usePlatformAutoSwitch'
 import { useSocketContext } from '@/providers/SocketProvider'
 import { EVENTS, parseExternalPlaylistUrl } from '@music-together/shared'
 import type { MusicSource, Track, Playlist } from '@music-together/shared'
-import { Loader2, Link2, Music2, Search, ListMusic, Hash } from 'lucide-react'
+import { Loader2, Music2, Search, ListMusic, Hash } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useEffect } from 'react'
 import { toast } from 'sonner'
 import { PlaylistDetail } from './Settings/PlaylistDetail'
 import { LocalAudioPanel } from './LocalAudioPanel'
-import { ExternalPlaylistImportDialog } from './ExternalPlaylistImportDialog'
+import { ExternalPlaylistImportPanel } from './ExternalPlaylistImportDialog'
 
 const EMPTY_QUEUE: Track[] = []
 
@@ -67,7 +67,7 @@ interface SearchDialogProps {
   initialSection?: SearchDialogSection
 }
 
-export type SearchDialogSection = 'online' | 'local'
+export type SearchDialogSection = 'online' | 'external' | 'local'
 
 export function SearchDialog({
   open,
@@ -97,9 +97,9 @@ export function SearchDialog({
   const [showIdInput, setShowIdInput] = useState(false)
   const [idInput, setIdInput] = useState('')
   const [idLoading, setIdLoading] = useState(false)
-  const [importDialogOpen, setImportDialogOpen] = useState(false)
+  const [externalMounted, setExternalMounted] = useState(false)
   const [externalInitialUrl, setExternalInitialUrl] = useState('')
-  // 外部歌单「去搜索」发起的单曲搜索：等 source / searchType 状态落地后只执行一次
+  // 其它平台歌单「去搜索」发起的单曲搜索：等 source / searchType 状态落地后只执行一次
   const [pendingTrackSearch, setPendingTrackSearch] = useState<{ keyword: string; source: MusicSource } | null>(null)
   const listRef = useRef<VirtualTrackListRef>(null)
   const sourceContainerRef = useRef<HTMLDivElement>(null)
@@ -174,28 +174,59 @@ export function SearchDialog({
     measurePill()
   }, [measurePill])
 
-  // Re-measure after dialog opens (DOM may not be ready on first render)
+  // Re-measure when dialog opens or returns to online search view, and on resize
   useEffect(() => {
-    if (open) requestAnimationFrame(measurePill)
-  }, [open, section, measurePill])
+    if (!open || section !== 'online' || selectedAlbum) return
+    const frameId = requestAnimationFrame(measurePill)
+    window.addEventListener('resize', measurePill)
+    return () => {
+      cancelAnimationFrame(frameId)
+      window.removeEventListener('resize', measurePill)
+    }
+  }, [open, section, selectedAlbum, measurePill])
+
+  // Keep active platform visible when the platform strip overflows horizontally
+  useEffect(() => {
+    if (!open || section !== 'online' || selectedAlbum) return
+    const activeBtn = sourceContainerRef.current?.querySelector<HTMLButtonElement>(`[data-source="${source}"]`)
+    if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+      activeBtn.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+    }
+  }, [open, section, selectedAlbum, source])
+
+  const openExternalTab = useCallback((url?: string) => {
+    setSelectedAlbum(null)
+    setExternalMounted(true)
+    setSection('external')
+    if (url !== undefined) setExternalInitialUrl(url)
+  }, [])
 
   useEffect(() => {
     if (!open || !initialSection) return
     const frameId = requestAnimationFrame(() => {
       setSection(initialSection)
-      if (initialSection === 'local') setSelectedAlbum(null)
+      if (initialSection === 'external') setExternalMounted(true)
+      if (initialSection !== 'online') setSelectedAlbum(null)
     })
     return () => cancelAnimationFrame(frameId)
   }, [initialSection, open])
 
-  // Reset album detail when dialog closes
+  // Reset album detail and external playlist state when dialog closes
   useEffect(() => {
-    if (!open) setSelectedAlbum(null)
+    if (!open) {
+      setSelectedAlbum(null)
+      setExternalMounted(false)
+      setExternalInitialUrl('')
+    }
   }, [open])
 
   const handleSearch = (overrideKeyword?: string) => {
     const searchKeyword = (overrideKeyword ?? keyword).trim()
     if (!searchKeyword) return
+    if (parseExternalPlaylistUrl(searchKeyword)) {
+      openExternalTab(searchKeyword)
+      return
+    }
     if (overrideKeyword !== undefined) setKeyword(overrideKeyword)
     setAddedIds(new Set())
     search(searchKeyword)
@@ -270,10 +301,9 @@ export function SearchDialog({
     const trimmed = idInput.trim()
     if (!trimmed) return
 
-    // Spotify / Apple Music links are routed to the external playlist importer
+    // Spotify / Apple Music links are routed to the 其它平台歌单 tab
     if (parseExternalPlaylistUrl(trimmed)) {
-      setExternalInitialUrl(trimmed)
-      setImportDialogOpen(true)
+      openExternalTab(trimmed)
       return
     }
 
@@ -330,7 +360,6 @@ export function SearchDialog({
   }
 
   const handleExternalSearchTrack = useCallback((query: string, preferredSource: MusicSource) => {
-    setImportDialogOpen(false)
     setSection('online')
     setSelectedAlbum(null)
     setKeyword(query)
@@ -341,27 +370,116 @@ export function SearchDialog({
   }, [])
 
   return (
-    <>
-      <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
-        <ResponsiveDialogContent className="flex h-[70vh] flex-col overflow-hidden sm:h-auto sm:max-h-[80vh] sm:max-w-2xl">
-          <ResponsiveDialogHeader>
-            <div className="flex items-center gap-3">
-              <ResponsiveDialogTitle className="shrink-0">
-                {selectedAlbum ? selectedAlbum.playlist.name : '点歌'}
-              </ResponsiveDialogTitle>
-              {!selectedAlbum && section === 'online' && (
-                <div ref={sourceContainerRef} className="bg-muted/50 relative flex items-center rounded-lg p-0.5">
+    <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
+      <ResponsiveDialogContent
+        className={cn(
+          'flex flex-col overflow-hidden sm:h-auto',
+          section === 'external' && !selectedAlbum
+            ? 'h-[85vh] sm:max-h-[85vh] sm:max-w-3xl'
+            : 'h-[70vh] sm:max-h-[80vh] sm:max-w-2xl',
+        )}
+      >
+        <ResponsiveDialogHeader>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:pr-8">
+            <ResponsiveDialogTitle className="shrink-0">
+              {selectedAlbum ? selectedAlbum.playlist.name : '点歌'}
+            </ResponsiveDialogTitle>
+            {!selectedAlbum && (
+              <Tabs
+                value={section}
+                onValueChange={(value) => {
+                  const next = value as SearchDialogSection
+                  setSection(next)
+                  if (next === 'external') setExternalMounted(true)
+                  if (next !== 'online') setSelectedAlbum(null)
+                }}
+              >
+                <TabsList className="group-data-[orientation=horizontal]/tabs:h-8 bg-muted/60">
+                  <TabsTrigger value="online" className="flex-none px-2.5 text-xs">
+                    在线音乐
+                  </TabsTrigger>
+                  <TabsTrigger value="external" className="flex-none px-2.5 text-xs">
+                    其它平台歌单
+                  </TabsTrigger>
+                  <TabsTrigger value="local" className="flex-none px-2.5 text-xs">
+                    本地音频
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+            )}
+          </div>
+        </ResponsiveDialogHeader>
+
+        <ResponsiveDialogBody className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+          {externalMounted && !selectedAlbum && (
+            <div className={cn('min-h-0 flex-1 flex-col overflow-hidden', section === 'external' ? 'flex' : 'hidden')}>
+              <ExternalPlaylistImportPanel
+                active={open}
+                initialUrl={externalInitialUrl}
+                onImported={() => onOpenChange(false)}
+                onSearchTrack={handleExternalSearchTrack}
+              />
+            </div>
+          )}
+
+          {section === 'local' && !selectedAlbum ? (
+            <LocalAudioPanel />
+          ) : selectedAlbum ? (
+            <PlaylistDetail
+              key={`${selectedAlbum.source}:${selectedAlbum.type}:${selectedAlbum.playlist.id}`}
+              playlist={selectedAlbum.playlist}
+              playlistSource={selectedAlbum.source}
+              playlistId={selectedAlbum.playlist.id}
+              playlistType={selectedAlbum.type}
+              tracks={playlistTracks}
+              loading={tracksLoading}
+              loadError={playlistError}
+              loadingMore={albumLoadingMore}
+              hasMore={hasMoreTracks}
+              total={playlistTotal}
+              searchTracks={playlistSearchTracks}
+              searchTotal={playlistSearchTotal}
+              searchResultPage={playlistSearchPage}
+              searchHasMore={playlistSearchHasMore}
+              searchLoading={playlistSearchLoading}
+              searchError={playlistSearchError}
+              onBack={() => setSelectedAlbum(null)}
+              onAddTrack={handleAdd}
+              onInsertAfterCurrent={handleInsertAfterCurrent}
+              onAddAll={handleAddBatch}
+              onLoadMore={loadMoreTracks}
+              onSearch={searchPlaylistTracks}
+              onClearSearch={clearPlaylistSearch}
+            />
+          ) : section === 'online' ? (
+            <>
+              {/* Online platform selector */}
+              <div className="shrink-0 overflow-x-auto scrollbar-hide">
+                <div
+                  ref={sourceContainerRef}
+                  role="radiogroup"
+                  aria-label="选择在线音乐平台"
+                  className="bg-muted/50 relative inline-flex items-center rounded-lg p-0.5"
+                >
                   <motion.div
-                    className={cn('absolute inset-y-0.5 rounded-md', PLATFORM_ACTIVE[source])}
+                    aria-hidden="true"
+                    className={cn(
+                      'absolute inset-y-0.5 rounded-md transition-opacity',
+                      pillStyle.width > 0 ? 'opacity-100' : 'opacity-0',
+                      PLATFORM_ACTIVE[source],
+                    )}
                     animate={{ left: pillStyle.left, width: pillStyle.width }}
                     transition={{ type: 'spring', bounce: 0.15, duration: 0.3 }}
                   />
                   {SOURCES.map((s) => (
                     <button
                       key={s.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={source === s.id}
                       data-source={s.id}
                       className={cn(
-                        'relative z-10 rounded-md px-2.5 py-0.5 text-xs font-medium transition-colors',
+                        'relative z-10 shrink-0 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors',
                         source === s.id ? PLATFORM_TEXT[s.id] : 'text-muted-foreground hover:text-foreground',
                       )}
                       onClick={() => {
@@ -375,166 +493,117 @@ export function SearchDialog({
                     </button>
                   ))}
                 </div>
-              )}
-            </div>
-          </ResponsiveDialogHeader>
+              </div>
 
-          <ResponsiveDialogBody className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
-            {!selectedAlbum && (
+              {/* Type tabs */}
               <Tabs
-                value={section}
-                onValueChange={(value) => {
-                  const next = value as SearchDialogSection
-                  setSection(next)
-                  if (next === 'local') setSelectedAlbum(null)
+                value={searchType}
+                onValueChange={(v) => {
+                  setSearchType(v as SearchType)
+                  resetState()
+                  setAddedIds(new Set())
                 }}
               >
-                <TabsList className="w-full">
-                  <TabsTrigger value="online" className="flex-1 text-xs sm:text-sm">
-                    在线音乐
+                <TabsList
+                  variant="line"
+                  className="group-data-[orientation=horizontal]/tabs:h-8 w-full justify-start gap-4 border-b border-border/60 p-0"
+                >
+                  <TabsTrigger
+                    value="song"
+                    className="h-full flex-none rounded-none px-1 py-1.5 text-xs sm:text-sm group-data-[orientation=horizontal]/tabs:after:bottom-[-1px]"
+                  >
+                    单曲
                   </TabsTrigger>
-                  <TabsTrigger value="local" className="flex-1 text-xs sm:text-sm">
-                    本地音频
-                  </TabsTrigger>
+                  {!ALBUM_UNSUPPORTED.has(source) && (
+                    <TabsTrigger
+                      value="album"
+                      className="h-full flex-none rounded-none px-1 py-1.5 text-xs sm:text-sm group-data-[orientation=horizontal]/tabs:after:bottom-[-1px]"
+                    >
+                      专辑
+                    </TabsTrigger>
+                  )}
+                  {!PLAYLIST_UNSUPPORTED.has(source) && (
+                    <TabsTrigger
+                      value="playlist"
+                      className="h-full flex-none rounded-none px-1 py-1.5 text-xs sm:text-sm group-data-[orientation=horizontal]/tabs:after:bottom-[-1px]"
+                    >
+                      歌单
+                    </TabsTrigger>
+                  )}
+                  {VIDEO_SUPPORTED.has(source) && (
+                    <TabsTrigger
+                      value="video"
+                      className="h-full flex-none rounded-none px-1 py-1.5 text-xs sm:text-sm group-data-[orientation=horizontal]/tabs:after:bottom-[-1px]"
+                    >
+                      视频
+                    </TabsTrigger>
+                  )}
                 </TabsList>
               </Tabs>
-            )}
 
-            {section === 'local' && !selectedAlbum ? (
-              <LocalAudioPanel />
-            ) : selectedAlbum ? (
-              <PlaylistDetail
-                key={`${selectedAlbum.source}:${selectedAlbum.type}:${selectedAlbum.playlist.id}`}
-                playlist={selectedAlbum.playlist}
-                playlistSource={selectedAlbum.source}
-                playlistId={selectedAlbum.playlist.id}
-                playlistType={selectedAlbum.type}
-                tracks={playlistTracks}
-                loading={tracksLoading}
-                loadError={playlistError}
-                loadingMore={albumLoadingMore}
-                hasMore={hasMoreTracks}
-                total={playlistTotal}
-                searchTracks={playlistSearchTracks}
-                searchTotal={playlistSearchTotal}
-                searchResultPage={playlistSearchPage}
-                searchHasMore={playlistSearchHasMore}
-                searchLoading={playlistSearchLoading}
-                searchError={playlistSearchError}
-                onBack={() => setSelectedAlbum(null)}
-                onAddTrack={handleAdd}
-                onInsertAfterCurrent={handleInsertAfterCurrent}
-                onAddAll={handleAddBatch}
-                onLoadMore={loadMoreTracks}
-                onSearch={searchPlaylistTracks}
-                onClearSearch={clearPlaylistSearch}
-              />
-            ) : (
-              <>
-                {/* External playlist import entry */}
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="border-primary/30 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary h-10 w-full justify-center gap-2 text-sm font-medium sm:h-9"
-                  onClick={() => {
-                    setExternalInitialUrl('')
-                    setImportDialogOpen(true)
+              {/* Search input */}
+              <div className="flex gap-2">
+                <Input
+                  placeholder={
+                    searchType === 'song'
+                      ? source === 'bilibili'
+                        ? '搜索视频标题、UP 主...'
+                        : '搜索歌曲、歌手...'
+                      : searchType === 'album'
+                        ? '搜索专辑...'
+                        : searchType === 'video'
+                          ? '搜索视频...'
+                          : '搜索歌单...'
+                  }
+                  value={keyword}
+                  onChange={(e) => setKeyword(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+                  onPaste={(e) => {
+                    const text = e.clipboardData.getData('text')
+                    if (!parseExternalPlaylistUrl(text)) return
+                    e.preventDefault()
+                    openExternalTab(text.trim())
                   }}
-                  aria-label="导入 Spotify / Apple Music 歌单"
-                >
-                  <Link2 className="h-4 w-4" />
-                  导入 Spotify / Apple Music 歌单
+                  className="flex-1"
+                  autoFocus
+                  aria-label="搜索关键词"
+                />
+                <Button onClick={() => handleSearch()} disabled={loading} aria-label="搜索">
+                  {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
                 </Button>
-
-                {/* Type tabs */}
-                <Tabs
-                  value={searchType}
-                  onValueChange={(v) => {
-                    setSearchType(v as SearchType)
-                    resetState()
-                    setAddedIds(new Set())
-                  }}
+                <Button
+                  variant={showIdInput ? 'default' : 'outline'}
+                  size="icon"
+                  onClick={() => setShowIdInput((v) => !v)}
+                  aria-label="按 ID 查找"
+                  title="按 ID / 链接精确查找"
                 >
-                  <TabsList className="w-full">
-                    <TabsTrigger value="song" className="flex-1 text-xs sm:text-sm">
-                      单曲
-                    </TabsTrigger>
-                    {!ALBUM_UNSUPPORTED.has(source) && (
-                      <TabsTrigger value="album" className="flex-1 text-xs sm:text-sm">
-                        专辑
-                      </TabsTrigger>
-                    )}
-                    {!PLAYLIST_UNSUPPORTED.has(source) && (
-                      <TabsTrigger value="playlist" className="flex-1 text-xs sm:text-sm">
-                        歌单
-                      </TabsTrigger>
-                    )}
-                    {VIDEO_SUPPORTED.has(source) && (
-                      <TabsTrigger value="video" className="flex-1 text-xs sm:text-sm">
-                        视频
-                      </TabsTrigger>
-                    )}
-                  </TabsList>
-                </Tabs>
+                  <Hash className="h-4 w-4" />
+                </Button>
+              </div>
 
-                {/* Search input */}
+              {/* ID lookup input */}
+              {showIdInput && (
                 <div className="flex gap-2">
                   <Input
-                    placeholder={
-                      searchType === 'song'
-                        ? source === 'bilibili'
-                          ? '搜索视频标题、UP 主...'
-                          : '搜索歌曲、歌手...'
-                        : searchType === 'album'
-                          ? '搜索专辑...'
-                          : searchType === 'video'
-                            ? '搜索视频...'
-                            : '搜索歌单...'
-                    }
-                    value={keyword}
-                    onChange={(e) => setKeyword(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-                    className="flex-1"
-                    autoFocus
-                    aria-label="搜索关键词"
+                    placeholder={searchType === 'song' ? '输入歌曲 ID 或链接' : '输入歌单 ID 或链接'}
+                    value={idInput}
+                    onChange={(e) => setIdInput(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleIdLookup()}
+                    onPaste={(e) => {
+                      const text = e.clipboardData.getData('text')
+                      if (!parseExternalPlaylistUrl(text)) return
+                      e.preventDefault()
+                      openExternalTab(text.trim())
+                    }}
+                    className="flex-1 text-sm"
+                    aria-label={searchType === 'song' ? '歌曲 ID 或链接' : '歌单 ID 或链接'}
                   />
-                  <Button onClick={() => handleSearch()} disabled={loading} aria-label="搜索">
-                    {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
-                  </Button>
-                  <Button
-                    variant={showIdInput ? 'default' : 'outline'}
-                    size="icon"
-                    onClick={() => setShowIdInput((v) => !v)}
-                    aria-label="按 ID 查找"
-                    title="按 ID / 链接精确查找"
-                  >
-                    <Hash className="h-4 w-4" />
+                  <Button onClick={handleIdLookup} disabled={idLoading} size="sm" aria-label="按 ID 查找">
+                    {idLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : '查找'}
                   </Button>
                 </div>
-
-                {/* ID lookup input */}
-                {showIdInput && (
-                  <div className="flex gap-2">
-                    <Input
-                      placeholder={searchType === 'song' ? '输入歌曲 ID 或链接' : '输入歌单 ID 或链接'}
-                      value={idInput}
-                      onChange={(e) => setIdInput(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && handleIdLookup()}
-                      onPaste={(e) => {
-                        const text = e.clipboardData.getData('text')
-                        if (!parseExternalPlaylistUrl(text)) return
-                        e.preventDefault()
-                        setExternalInitialUrl(text.trim())
-                        setImportDialogOpen(true)
-                      }}
-                      className="flex-1 text-sm"
-                      aria-label={searchType === 'song' ? '歌曲 ID 或链接' : '歌单 ID 或链接'}
-                    />
-                    <Button onClick={handleIdLookup} disabled={idLoading} size="sm" aria-label="按 ID 查找">
-                      {idLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : '查找'}
-                    </Button>
-                  </div>
-                )}
+              )}
 
                 {/* Results area — virtual scrolling with auto-load */}
                 {hasSearched ? (
@@ -623,16 +692,9 @@ export function SearchDialog({
                   </div>
                 )}
               </>
-            )}
+            ) : null}
           </ResponsiveDialogBody>
         </ResponsiveDialogContent>
       </ResponsiveDialog>
-      <ExternalPlaylistImportDialog
-        open={importDialogOpen}
-        onOpenChange={setImportDialogOpen}
-        initialUrl={externalInitialUrl}
-        onSearchTrack={handleExternalSearchTrack}
-      />
-    </>
   )
 }

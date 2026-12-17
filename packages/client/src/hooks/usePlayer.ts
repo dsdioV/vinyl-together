@@ -223,7 +223,7 @@ export function usePlayer() {
   const playTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
-    const onPlayerPlay = (data: { track: Track; playState: ScheduledPlayState }) => {
+    const onPlayerPlay = (data: { track: Track; playState: ScheduledPlayState; roundRobinOrder?: string[] }) => {
       // Deduplicate: ignore if the same track with the same serverTimestamp
       // was requested within the dedup window.  Comparing serverTimestamp
       // ensures that a legitimate replay of the same track (e.g. loop mode)
@@ -251,6 +251,7 @@ export function usePlayer() {
             currentTime: data.playState.currentTime,
             serverTimestamp: data.playState.serverTimestamp,
           },
+          ...(data.roundRobinOrder !== undefined ? { roundRobinOrder: data.roundRobinOrder } : {}),
         })
         return
       }
@@ -264,6 +265,7 @@ export function usePlayer() {
           currentTime: data.playState.currentTime,
           serverTimestamp: data.playState.serverTimestamp,
         },
+        ...(data.roundRobinOrder !== undefined ? { roundRobinOrder: data.roundRobinOrder } : {}),
       })
 
       const ct = data.playState.currentTime

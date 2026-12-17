@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import type { PlayMode, Track } from '@music-together/shared'
+import { advanceRoundRobinOrder, type PlayMode, type Track } from '@music-together/shared'
 import { roomRepo } from '../repositories/roomRepository.js'
 import type { RoomData } from '../repositories/types.js'
 import * as queueService from './queueService.js'
@@ -91,11 +91,17 @@ function buildSimulatedQueue(room: RoomData): Track[] {
 function simulateRealNext(room: RoomData, playMode: PlayMode = room.playMode): Track | null {
   roomRepo.set(room.id, room)
   const current = room.currentTrack
-  const finishedRequester = current?.requestedBy?.trim()
-  if (finishedRequester) room.lastPlayedRequester = finishedRequester
-
   const willAutoRemove = room.autoRemovePlayed && !!current && room.queue.some((t) => t.id === current!.id)
   if (willAutoRemove) room.queue = room.queue.filter((t) => t.id !== current!.id)
+
+  const finishedRequester = current?.requestedBy?.trim()
+  room.roundRobinOrder = advanceRoundRobinOrder(
+    room.roundRobinOrder,
+    room.queue,
+    finishedRequester,
+    room.lastPlayedRequester,
+  )
+  if (finishedRequester) room.lastPlayedRequester = finishedRequester
 
   const priorityMode = room.autoRemovePlayed && (room.roundRobin || room.songLikes)
   if (priorityMode) {
@@ -192,7 +198,7 @@ describe('轮流点歌下预取与真实切歌同源', () => {
     expect(next?.id).toBe('b1')
   })
 
-  it('同时开启点赞优先时按轮次 → 点赞数 → 最早点赞时间排序', () => {
+  it('同时开启点赞优先时按点赞数优先，同赞数内按轮次与轮转顺序排序', () => {
     const a1 = makeTrack('a1', 'A')
     const a2 = makeTrack('a2', 'A')
     const b1 = makeTrack('b1', 'B')
@@ -215,10 +221,19 @@ describe('轮流点歌下预取与真实切歌同源', () => {
 
     const next = expectPrefetchMatchesRealNext(room)
 
-    // 移除 a1 后：A 刚播完 → 轮转 B → C → A。round 0 为 a2/b1/c1；
-    // b2 虽然赞最多但属于 round 1，必须排在所有 round 0 之后。
-    // round 0 内：b1 与 c1 同为 2 赞，c1 更早被赞 → c1 第一。
-    expect(next?.id).toBe('c1')
+    // 点赞数绝对优先：b2（5 赞）排在 2 赞的 b1 / c1 之前
+    expect(next?.id).toBe('b2')
+
+    // 同为 2 赞时在同赞桶内按轮转顺序（A 刚播完 → B 在 C 之前），且同人多首时每人每轮各一首
+    const tiedRoom = makeRoom({
+      queue: [a1, a2, b1, c1],
+      currentTrack: a1,
+      roundRobin: true,
+      songLikes: true,
+      trackLikes: likes({ a2: ['u1', 'u2'], b1: ['u1', 'u2'], c1: ['u1', 'u2'] }),
+      trackLikeTimestamps: likeTimes({ a2: 50, b1: 300, c1: 100 }),
+    })
+    expect(expectPrefetchMatchesRealNext(tiedRoom)?.id).toBe('b1')
   })
 
   it('同时开启点赞优先且点赞数/时间都相同时按轮转顺序，A 刚播完 B 优先', () => {

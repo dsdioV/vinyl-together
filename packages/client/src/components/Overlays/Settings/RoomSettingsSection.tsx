@@ -400,7 +400,7 @@ export function RoomSettingsSection({ onUpdateSettings }: RoomSettingsSectionPro
             label="轮流点歌"
             description={
               room?.autoRemovePlayed
-                ? '开启后按点歌人轮转，每人每轮各播放一首'
+                ? '开启后按点歌人轮转，同赞数内每人每轮各播一首'
                 : '需先开启「播完自动移出」'
             }
           >
@@ -549,7 +549,7 @@ export function RoomSettingsSection({ onUpdateSettings }: RoomSettingsSectionPro
             label="轮流点歌"
             description={
               room?.autoRemovePlayed
-                ? '开启后按点歌人轮转，每人每轮各播放一首'
+                ? '开启后按点歌人轮转，同赞数内每人每轮各播一首'
                 : '需先开启「播完自动移出」'
             }
           >

@@ -71,7 +71,29 @@ const APPLE_MUSIC_HOST = 'music.apple.com'
 
 const SPOTIFY_PATH_RE = /^(?:\/intl-[A-Za-z]{2}(?:-[A-Za-z]{2})?)?\/(playlist|album)\/([A-Za-z0-9]{6,64})\/?$/
 
-const APPLE_MUSIC_PATH_RE = /^\/([A-Za-z]{2})\/(playlist|album)\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/?$/
+const APPLE_MUSIC_PATH_RE =
+  /^\/([A-Za-z]{2})\/(playlist|album)(?:\/((?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})+))?\/([A-Za-z0-9._-]+)\/?$/
+const APPLE_MUSIC_ALBUM_ID_RE = /^\d{4,20}$/
+const APPLE_MUSIC_PLAYLIST_ID_RE = /^pl\.[A-Za-z0-9._-]{3,80}$/
+const FORBIDDEN_ENCODED_PATH_RE = /%(?:2f|5c|00)/i
+
+function isSafeAppleMusicSlug(slug: string): boolean {
+  if (!slug || slug === '.' || slug === '..') return false
+  if (FORBIDDEN_ENCODED_PATH_RE.test(slug)) return false
+  try {
+    const decoded = decodeURIComponent(slug)
+    if (!decoded || decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\')) {
+      return false
+    }
+  } catch {
+    return false
+  }
+  return true
+}
+
+function isValidAppleMusicId(kind: ExternalPlaylistKind, id: string): boolean {
+  return kind === 'album' ? APPLE_MUSIC_ALBUM_ID_RE.test(id) : APPLE_MUSIC_PLAYLIST_ID_RE.test(id)
+}
 
 /**
  * Parse a public Spotify / Apple Music playlist or album link into a strict,
@@ -115,14 +137,18 @@ export function parseExternalPlaylistUrl(input: string): ExternalPlaylistUrl | n
     const kind = match[2] as ExternalPlaylistKind
     const slug = match[3]
     const id = match[4]
-    if (!slug || !id) return null
+    if (!id || !isValidAppleMusicId(kind, id)) return null
+    if (slug !== undefined && !isSafeAppleMusicSlug(slug)) return null
     return {
       provider: 'apple-music',
       kind,
       id,
       country,
-      slug,
-      canonicalUrl: `https://${APPLE_MUSIC_HOST}/${country}/${kind}/${slug}/${id}`,
+      ...(slug !== undefined ? { slug } : {}),
+      canonicalUrl:
+        slug !== undefined
+          ? `https://${APPLE_MUSIC_HOST}/${country}/${kind}/${slug}/${id}`
+          : `https://${APPLE_MUSIC_HOST}/${country}/${kind}/${id}`,
     }
   }
 

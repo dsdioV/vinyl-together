@@ -1,4 +1,5 @@
 import type {
+  ExternalPlaylistMatchBatchResponse,
   ExternalPlaylistResult,
   ExternalPlaylistTrack,
   ExternalTrackMatchResult,
@@ -51,6 +52,25 @@ export function matchExternalPlaylistTrack(
   signal?: AbortSignal,
 ): Promise<ExternalTrackMatchResult> {
   return postJson<ExternalTrackMatchResult>('/match', { track, preferredSources }, signal)
+}
+
+/**
+ * Batch-match up to EXTERNAL_PLAYLIST_MATCH_BATCH_MAX external tracks in a
+ * single HTTP request to avoid tripping the per-caller match rate limit on
+ * large playlists or priority switches.
+ */
+export async function matchExternalPlaylistTracksBatch(
+  tracks: readonly ExternalPlaylistTrack[],
+  preferredSources: readonly MusicSource[],
+  signal?: AbortSignal,
+): Promise<ExternalTrackMatchResult[]> {
+  if (tracks.length === 0) return []
+  const payload = await postJson<ExternalPlaylistMatchBatchResponse>(
+    '/match',
+    { tracks, preferredSources },
+    signal,
+  )
+  return Array.isArray(payload.matches) ? payload.matches : []
 }
 
 export interface MapWithConcurrencyOptions {

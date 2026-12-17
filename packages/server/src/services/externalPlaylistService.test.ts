@@ -735,6 +735,33 @@ describe('Upstream errors, redirects and timeouts', () => {
     expect((mock.mock.calls as Array<[string]>).some(([url]) => url.includes('evil.example'))).toBe(false)
   })
 
+  it('follows a single same-item Apple Music canonical slug redirect and rejects cross-host redirects', async () => {
+    const appleOrigin = ['https:', '', 'music.apple.com'].join('/')
+    const slugless = `${appleOrigin}/us/album/1441164420`
+    const canonical = `${appleOrigin}/us/album/apple-test-album/1441164420`
+    const { mock, fetchImpl } = createFetchMock((url) => {
+      if (url === slugless) {
+        return new Response(null, { status: 301, headers: { Location: '/us/album/apple-test-album/1441164420' } })
+      }
+      if (url === canonical) {
+        return htmlResponse(fixture('apple-album.html'))
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    const result = await fetchExternalPlaylist(slugless, { fetchImpl, env: {} })
+    expect(mock).toHaveBeenCalledTimes(2)
+    expect((mock.mock.calls[0] as [string])[0]).toBe(slugless)
+    expect((mock.mock.calls[1] as [string])[0]).toBe(canonical)
+    expect(result.name).toBe('Apple Test Album')
+
+    const evilRedirect = createFetchMock(
+      () => new Response(null, { status: 302, headers: { Location: 'https://evil.example/us/album/1441164420' } }),
+    )
+    const err = await captureExternalError(fetchExternalPlaylist(slugless, { fetchImpl: evilRedirect.fetchImpl, env: {} }))
+    expect(err.code).toBe('UPSTREAM_UNAVAILABLE')
+    expect(evilRedirect.mock).toHaveBeenCalledTimes(1)
+  })
+
   it('maps TimeoutError and AbortError to UPSTREAM_TIMEOUT (504)', async () => {
     for (const name of ['TimeoutError', 'AbortError']) {
       const { fetchImpl } = createFetchMock(() => {

@@ -71,7 +71,7 @@ describe('queueService.orderQueueTracksForRoom', () => {
     expect(queueService.orderQueueTracksForRoom(room, room.queue).map((t) => t.id)).toEqual(['a1', 'b1', 'a2', 'b2'])
   })
 
-  it('uses the earliest like timestamp and rotation as tie-breakers with songLikes on', () => {
+  it('sorts by likes desc first and uses round-robin rotation within equal-like tracks when songLikes is on', () => {
     const room = mountRoom({
       roundRobin: true,
       songLikes: true,
@@ -97,14 +97,13 @@ describe('queueService.orderQueueTracksForRoom', () => {
       ]),
     })
 
-    // a1/b1/c1 同为 1 赞且 round 0；c1 最早（50），a1 与 b1 同为 100 时
-    // 轮转顺序 B → C → A 让 b1 先于 a1。a2 属 round 1，loose 无点歌人垫底。
+    // 赞数优先：loose(3赞) > a2(2赞) > 1赞层内按 A 刚播完后的轮转 B → C → A 排列。
     expect(queueService.orderQueueTracksForRoom(room, room.queue).map((t) => t.id)).toEqual([
-      'c1',
-      'b1',
-      'a1',
-      'a2',
       'loose',
+      'a2',
+      'b1',
+      'c1',
+      'a1',
     ])
   })
 
