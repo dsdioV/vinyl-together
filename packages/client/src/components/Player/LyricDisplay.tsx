@@ -1,11 +1,19 @@
+import { formatLyricPillText } from '@/lib/lyricLoader'
 import { usePlayerStore } from '@/stores/playerStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { LyricLine as AMLLLyricLine } from '@applemusic-like-lyrics/core'
 import '@applemusic-like-lyrics/core/style.css'
 import { LyricPlayer } from '@applemusic-like-lyrics/react'
-import { useMemo } from 'react'
+import { SlidersHorizontal } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { LyricSwitcherDialog } from './LyricSwitcherDialog'
 
 const FULL_SIZE_STYLE = { width: '100%', height: '100%' } as const
+
+const LYRIC_MASK_STYLE = {
+  maskImage: 'linear-gradient(to bottom, transparent 0%, black 8%, black 92%, transparent 100%)',
+  WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 8%, black 92%, transparent 100%)',
+} as const
 
 interface LyricLine {
   time: number
@@ -96,10 +104,13 @@ function toAMLLLines(lines: LyricLine[]): AMLLLyricLine[] {
 }
 
 export function LyricDisplay() {
+  const currentTrack = usePlayerStore((s) => s.currentTrack)
   const lyric = usePlayerStore((s) => s.lyric)
   const tlyric = usePlayerStore((s) => s.tlyric)
   const lyricLoading = usePlayerStore((s) => s.lyricLoading)
   const ttmlLines = usePlayerStore((s) => s.ttmlLines)
+  const lyricMeta = usePlayerStore((s) => s.lyricMeta)
+  const lyricOffsetMs = usePlayerStore((s) => s.lyricOffsetMs)
   const currentTime = usePlayerStore((s) => s.currentTime)
   const isPlaying = usePlayerStore((s) => s.isPlaying)
 
@@ -113,46 +124,97 @@ export function LyricDisplay() {
   const translationFontSize = useSettingsStore((s) => s.lyricTranslationFontSize)
   const romanFontSize = useSettingsStore((s) => s.lyricRomanFontSize)
 
+  const [switcherOpen, setSwitcherOpen] = useState(false)
+
   // LRC 解析（仅在没有 TTML 时使用）
   const lrcLines = useMemo(() => mergeLyrics(lyric, tlyric), [lyric, tlyric])
   const lrcAmllLines = useMemo(() => toAMLLLines(lrcLines), [lrcLines])
 
   // TTML 优先，LRC 回退
   const amllLines = ttmlLines ?? lrcAmllLines
-  const hasLyrics = ttmlLines ? ttmlLines.length > 0 : lrcLines.length > 0
+  const hasSyncedLyrics = ttmlLines ? ttmlLines.length > 0 : lrcLines.length > 0
 
-  if (!hasLyrics) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <p className="text-xl text-white/50">{lyricLoading ? '歌词加载中...' : '暂无歌词'}</p>
-      </div>
-    )
-  }
+  const plainLines = useMemo(() => {
+    if (hasSyncedLyrics || !lyric.trim()) return []
+    return lyric
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+  }, [hasSyncedLyrics, lyric])
+
+  const hasPlainText = !hasSyncedLyrics && plainLines.length > 0
+  const pillText = useMemo(() => formatLyricPillText(lyricMeta, lyricOffsetMs), [lyricMeta, lyricOffsetMs])
+  const adjustedTimeMs = Math.max(0, Math.round(currentTime * 1000) + lyricOffsetMs)
 
   return (
-    <div
-      className="amll-container h-full w-full"
-      style={
-        {
-          fontWeight,
-          '--amll-lp-font-size': `clamp(16px, calc(min(5vh, 7vw) * ${fontSize / 100}), 80px)`,
-          '--amll-translated-font-size': `${translationFontSize / 100}em`,
-          '--amll-roman-font-size': `${romanFontSize / 100}em`,
-        } as React.CSSProperties
-      }
-    >
-      <LyricPlayer
-        lyricLines={amllLines}
-        currentTime={Math.round(currentTime * 1000)}
-        playing={isPlaying}
-        alignAnchor={alignAnchor}
-        alignPosition={alignPosition}
-        enableSpring={enableSpring}
-        enableBlur={enableBlur}
-        enableScale={enableScale}
-        style={FULL_SIZE_STYLE}
-      />
+    <div className="relative h-full w-full">
+      {hasSyncedLyrics ? (
+        <div
+          className="amll-container h-full w-full"
+          style={
+            {
+              ...LYRIC_MASK_STYLE,
+              fontWeight,
+              '--amll-lp-font-size': `clamp(16px, calc(min(5vh, 7vw) * ${fontSize / 100}), 80px)`,
+              '--amll-translated-font-size': `${translationFontSize / 100}em`,
+              '--amll-roman-font-size': `${romanFontSize / 100}em`,
+            } as React.CSSProperties
+          }
+        >
+          <LyricPlayer
+            lyricLines={amllLines}
+            currentTime={adjustedTimeMs}
+            playing={isPlaying}
+            alignAnchor={alignAnchor}
+            alignPosition={alignPosition}
+            enableSpring={enableSpring}
+            enableBlur={enableBlur}
+            enableScale={enableScale}
+            style={FULL_SIZE_STYLE}
+          />
+        </div>
+      ) : hasPlainText ? (
+        <div
+          className="h-full w-full overflow-y-auto px-4 py-12 text-center"
+          style={{ ...LYRIC_MASK_STYLE, fontWeight }}
+        >
+          <p className="mb-6 text-xs tracking-wide text-white/45">纯文本歌词（无时间轴，可手动滚动）</p>
+          <div className="mx-auto max-w-xl space-y-3 text-lg leading-relaxed text-white/80 sm:text-xl">
+            {plainLines.map((line, index) => (
+              <p key={index}>{line}</p>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="flex h-full flex-col items-center justify-center gap-3">
+          <p className="text-xl text-white/50">{lyricLoading ? '歌词加载中...' : '暂无歌词'}</p>
+          {!lyricLoading && currentTrack && (
+            <button
+              type="button"
+              onClick={() => setSwitcherOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 text-xs text-white/80 backdrop-blur-md transition-colors hover:bg-white/20 hover:text-white"
+            >
+              <SlidersHorizontal className="size-3.5" />
+              <span>搜索匹配歌词</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 右下角轻量化歌词源与时间偏移入口（仅对自己生效） */}
+      {currentTrack && (hasSyncedLyrics || hasPlainText) && (
+        <button
+          type="button"
+          onClick={() => setSwitcherOpen(true)}
+          title="切换歌词源或微调时间轴（仅对自己生效）"
+          className="absolute right-2 bottom-2 z-20 inline-flex max-w-[85%] items-center gap-1.5 rounded-full border border-white/10 bg-black/35 px-3 py-1 text-xs text-white/75 backdrop-blur-md transition-colors hover:border-white/20 hover:bg-black/55 hover:text-white"
+        >
+          <SlidersHorizontal className="size-3 shrink-0" />
+          <span className="truncate">{pillText}</span>
+        </button>
+      )}
+
+      <LyricSwitcherDialog open={switcherOpen} onOpenChange={setSwitcherOpen} />
     </div>
   )
 }
-

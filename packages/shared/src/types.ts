@@ -30,6 +30,41 @@ export type MusicSource = 'netease' | 'tencent' | 'kugou' | 'bilibili' | 'bandca
 /** Track origin. MusicSource intentionally remains limited to online platforms. */
 export type TrackSource = MusicSource | 'local'
 
+/** Supported cross-platform lyrics providers. */
+export type LyricSource = 'netease' | 'tencent' | 'kugou' | 'lrclib'
+
+/** Source accepted by GET /api/music/lyric (platform native or external lyric provider). */
+export type LyricQuerySource = MusicSource | 'lrclib'
+
+/** Candidate returned by GET /api/music/lyric/candidates (lightweight, without full lyric body). */
+export interface LyricCandidate {
+  source: LyricSource
+  lyricId: string
+  title: string
+  artist: string[]
+  album: string
+  /** Track duration in seconds (0 when unknown). */
+  duration: number
+  hasSynced: boolean
+  hasWordByWord: boolean
+  hasTranslation: boolean
+  /** First 1-2 non-metadata lines for quick human verification. */
+  previewLines: string[]
+  /** Match confidence score in [0, 1] when matched against a reference track. */
+  score?: number
+}
+
+/** Local per-track lyric override chosen by the user. */
+export interface LyricOverride {
+  source: LyricSource
+  lyricId: string
+  /** Time offset in milliseconds (positive advances lyrics earlier relative to audio). */
+  offsetMs: number
+  /** Optional display title/artist snapshot for UI context. */
+  label?: string
+  savedAt?: number
+}
+
 export type AutoFallbackStatus = 'trying' | 'success' | 'failed'
 
 export type AutoFallbackReasonType = 'VIP_REQUIRED' | 'COPYRIGHT_RESTRICTED' | 'NO_RESOURCE' | 'TIMEOUT' | 'UNKNOWN'

@@ -11,6 +11,9 @@ import {
   localAudioAssetUpdateSchema,
   localAudioTaskCancelSchema,
   localAudioTrackRefSchema,
+  lyricCandidatesQuerySchema,
+  lyricMatchQuerySchema,
+  lyricQuerySchema,
   playlistQuerySchema,
   playlistSearchQuerySchema,
   queueAddBatchSchema,
@@ -342,5 +345,45 @@ describe('local audio shared snapshot contract', () => {
     const forged: QueueTrackInput = { source: 'local', assetId: 'asset_123', title: 'Forged' }
     expect(input).toEqual({ source: 'local', assetId: 'asset_123' })
     expect(forged).toHaveProperty('title', 'Forged')
+  })
+})
+
+describe('lyric query and matching schemas', () => {
+  it('accepts lrclib alongside platform sources in lyricQuerySchema', () => {
+    expect(lyricQuerySchema.parse({ source: 'lrclib', lyricId: '12345' })).toEqual({
+      source: 'lrclib',
+      lyricId: '12345',
+    })
+    expect(lyricQuerySchema.safeParse({ source: 'spotify', lyricId: '123' }).success).toBe(false)
+  })
+
+  it('validates lyricCandidatesQuerySchema defaults and bounds', () => {
+    expect(lyricCandidatesQuerySchema.parse({ title: ' 鹿港小鎮 ', duration: '256' })).toEqual({
+      title: '鹿港小鎮',
+      artist: '',
+      album: '',
+      duration: 256,
+      limit: 12,
+    })
+    expect(lyricCandidatesQuerySchema.safeParse({ title: '   ' }).success).toBe(false)
+    expect(lyricCandidatesQuerySchema.safeParse({ title: 'A', limit: 25 }).success).toBe(false)
+  })
+
+  it('validates lyricMatchQuerySchema optional excludeSource', () => {
+    expect(
+      lyricMatchQuerySchema.parse({
+        title: '童年',
+        artist: '罗大佑',
+        duration: '234',
+        excludeSource: 'youtube',
+      }),
+    ).toEqual({
+      title: '童年',
+      artist: '罗大佑',
+      album: '',
+      duration: 234,
+      excludeSource: 'youtube',
+    })
+    expect(lyricMatchQuerySchema.safeParse({ title: '童年', excludeSource: 'lrclib' }).success).toBe(false)
   })
 })

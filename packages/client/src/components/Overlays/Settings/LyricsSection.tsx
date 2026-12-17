@@ -18,6 +18,14 @@ export function LyricsSection() {
         <Separator className="mt-2 mb-4" />
 
         <SettingRow
+          label="自动跨平台匹配歌词"
+          description="原生无歌词时（如 YouTube / B站 / 本地曲目），自动从网易云、QQ音乐、酷狗或 LRCLIB 匹配同步歌词（仅对自己生效）"
+          onReset={s.lyricAutoMatch !== s.lyricAutoMatchDefault ? s.resetLyricAutoMatch : undefined}
+        >
+          <Switch checked={s.lyricAutoMatch} onCheckedChange={s.setLyricAutoMatch} />
+        </SettingRow>
+
+        <SettingRow
           label="TTML 在线逐词歌词"
           description="启用 AMLL 逐词歌词库（仅网易云/QQ音乐）"
           onReset={s.ttmlEnabled !== s.ttmlEnabledDefault ? s.resetTtmlEnabled : undefined}

@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => {
     getTrackById: vi.fn(),
     getPlaylistPage: vi.fn(),
     searchPlaylistTracks: vi.fn(),
+    getLyric: vi.fn(),
+    searchLyricCandidates: vi.fn(),
+    matchBestLyric: vi.fn(),
     getUserCookie: vi.fn(),
     getAnyCookie: vi.fn(),
     PlaylistSearchLimitError: MockPlaylistSearchLimitError,
@@ -33,8 +36,14 @@ vi.mock('../services/musicProvider.js', () => ({
     getTrackById: mocks.getTrackById,
     getPlaylistPage: mocks.getPlaylistPage,
     searchPlaylistTracks: mocks.searchPlaylistTracks,
+    getLyric: mocks.getLyric,
   },
   PlaylistSearchLimitError: mocks.PlaylistSearchLimitError,
+}))
+
+vi.mock('../services/lyricMatchService.js', () => ({
+  searchLyricCandidates: mocks.searchLyricCandidates,
+  matchBestLyric: mocks.matchBestLyric,
 }))
 
 vi.mock('../services/authService.js', () => ({
@@ -393,5 +402,96 @@ describe('GET /default-queue/tracks', () => {
 
     expect(response.status).toBe(200)
     expect(mocks.getTrackById).toHaveBeenCalledTimes(50)
+  })
+})
+
+describe('lyric routes (/lyric, /lyric/candidates, /lyric/match)', () => {
+  it('supports lrclib source on GET /lyric', async () => {
+    mocks.getLyric.mockResolvedValue({
+      lyric: '[00:10.00]Hello world',
+      tlyric: '',
+      romalrc: '',
+      yrc: '',
+    })
+
+    const response = await fetch(`${baseUrl}/lyric?source=lrclib&lyricId=12345`)
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({
+      lyric: '[00:10.00]Hello world',
+      tlyric: '',
+      romalrc: '',
+      yrc: '',
+    })
+    expect(mocks.getLyric).toHaveBeenCalledWith('lrclib', '12345')
+  })
+
+  it('validates sources filter and returns candidates on GET /lyric/candidates', async () => {
+    mocks.searchLyricCandidates.mockResolvedValue([
+      {
+        source: 'netease',
+        lyricId: '1001',
+        title: '鹿港小镇',
+        artist: ['罗大佑'],
+        album: '之乎者也',
+        duration: 256,
+        hasSynced: true,
+        hasWordByWord: true,
+        hasTranslation: false,
+        previewLines: ['假如你先生来自鹿港小镇'],
+        score: 0.96,
+      },
+    ])
+
+    const okRes = await fetch(
+      `${baseUrl}/lyric/candidates?title=${encodeURIComponent('鹿港小鎮')}&artist=${encodeURIComponent('羅大佑')}&sources=netease,lrclib`,
+    )
+    expect(okRes.status).toBe(200)
+    const okBody = (await okRes.json()) as { candidates: Array<{ source: string }> }
+    expect(okBody.candidates).toHaveLength(1)
+    expect(mocks.searchLyricCandidates).toHaveBeenCalledWith({
+      title: '鹿港小鎮',
+      artist: '羅大佑',
+      album: '',
+      duration: 0,
+      keyword: undefined,
+      sources: ['netease', 'lrclib'],
+      limit: 12,
+    })
+
+    const badRes = await fetch(`${baseUrl}/lyric/candidates?title=test&sources=netease,unknown`)
+    expect(badRes.status).toBe(400)
+  })
+
+  it('proxies GET /lyric/match to matchBestLyric', async () => {
+    mocks.matchBestLyric.mockResolvedValue({
+      matched: {
+        source: 'netease',
+        lyricId: '1001',
+        title: '鹿港小镇',
+        artist: ['罗大佑'],
+        album: '之乎者也',
+        duration: 256,
+        hasSynced: true,
+        hasWordByWord: false,
+        hasTranslation: false,
+        previewLines: ['假如你先生来自鹿港小镇'],
+        score: 0.95,
+      },
+      lyric: { lyric: '[00:15.00]假如你先生来自鹿港小镇', tlyric: '', romalrc: '', yrc: '' },
+    })
+
+    const res = await fetch(
+      `${baseUrl}/lyric/match?title=${encodeURIComponent('鹿港小鎮')}&artist=${encodeURIComponent('羅大佑')}&duration=256&excludeSource=youtube`,
+    )
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { matched: { source: string } | null }
+    expect(body.matched?.source).toBe('netease')
+    expect(mocks.matchBestLyric).toHaveBeenCalledWith({
+      title: '鹿港小鎮',
+      artist: '羅大佑',
+      album: '',
+      duration: 256,
+      excludeSource: 'youtube',
+    })
   })
 })

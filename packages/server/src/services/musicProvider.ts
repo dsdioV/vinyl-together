@@ -5,6 +5,7 @@ import {
   LIMITS,
   qqMediaMidSchema,
   type DefaultQueueTrackRef,
+  type LyricQuerySource,
   type MusicSource,
   type Track,
 } from '@music-together/shared'
@@ -17,11 +18,12 @@ import * as kugouAuth from './kugouAuthService.js'
 import * as tencentAuth from './tencentAuthService.js'
 import { isKugouShortCode, KugouShortCodeError, resolveKugouShortCode } from './kugouShortCodeService.js'
 import * as youtube from './youtubeService.js'
+import * as lrclib from './lrclibService.js'
 import { logger } from '../utils/logger.js'
 import { ensureNeteaseApiReady } from './neteaseApiBootstrap.js'
 
 /** AMLL LyricLine 格式（与 @applemusic-like-lyrics/core 一致，避免引入 client 依赖） */
-interface AmllLyricLine {
+export interface AmllLyricLine {
   words: Array<{ word: string; startTime: number; endTime: number; romanWord: string; obscene: boolean }>
   translatedLyric: string
   romanLyric: string
@@ -29,6 +31,14 @@ interface AmllLyricLine {
   endTime: number
   isBG: boolean
   isDuet: boolean
+}
+
+export interface LyricResult {
+  lyric: string
+  tlyric: string
+  romalrc: string
+  yrc: string
+  wordByWord?: AmllLyricLine[]
 }
 
 /** 将 KRC 解析结果转为 AMLL LyricLine 格式 */
@@ -2804,10 +2814,7 @@ export class MusicProvider {
     return this.safeTencentMediaMid(track?.mediaMid)
   }
 
-  async getLyric(
-    source: MusicSource,
-    lyricId: string,
-  ): Promise<{ lyric: string; tlyric: string; romalrc: string; yrc: string; wordByWord?: AmllLyricLine[] }> {
+  async getLyric(source: LyricQuerySource, lyricId: string): Promise<LyricResult> {
     const cacheKey = `${source}:${lyricId}`
     const cached = this.lyricCache.get(cacheKey)
     if (cached) {
@@ -2815,8 +2822,17 @@ export class MusicProvider {
       return cached
     }
 
-    const empty = { lyric: '', tlyric: '', romalrc: '', yrc: '' as string }
+    const empty: LyricResult = { lyric: '', tlyric: '', romalrc: '', yrc: '' }
     if (source === 'bilibili') return empty
+
+    if (source === 'lrclib') {
+      const record = await lrclib.getLrclibById(lyricId)
+      const lyricText = record?.syncedLyrics?.trim() || record?.plainLyrics?.trim() || ''
+      if (!lyricText) return empty
+      const result: LyricResult = { ...empty, lyric: lyricText }
+      this.lyricCache.set(cacheKey, result)
+      return result
+    }
 
     // YouTube：**刻意不提供歌词**。
     //

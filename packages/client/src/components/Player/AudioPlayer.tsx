@@ -16,11 +16,6 @@ import { SongInfoBar } from './SongInfoBar'
 
 const FULL_SIZE_STYLE = { width: '100%', height: '100%' } as const
 
-const LYRIC_MASK_STYLE = {
-  maskImage: 'linear-gradient(to bottom, transparent 0%, black 8%, black 92%, transparent 100%)',
-  WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 8%, black 92%, transparent 100%)',
-} as const
-
 interface AudioPlayerProps {
   onSeek: (time: number) => void
   onOpenChat: () => void
@@ -127,7 +122,6 @@ export function AudioPlayer({ onSeek, onOpenChat, onOpenQueue, onOpenHistory, ch
                       exit={{ opacity: 0, y: 20 }}
                       transition={{ duration: 0.3, ease: 'easeOut' }}
                       className="min-h-0 w-full flex-1 overflow-hidden"
-                      style={LYRIC_MASK_STYLE}
                     >
                       <LyricDisplay />
                     </motion.div>
@@ -182,7 +176,7 @@ export function AudioPlayer({ onSeek, onOpenChat, onOpenQueue, onOpenHistory, ch
                   <PlayerControls {...playerControlsProps} />
                 </div>
               </div>
-              <div className="min-h-0 w-[60%] overflow-hidden" style={LYRIC_MASK_STYLE}>
+              <div className="min-h-0 w-[60%] overflow-hidden">
                 <LyricDisplay />
               </div>
             </>

@@ -243,6 +243,8 @@ export const chatMessageSchema = z.object({
 // ---------------------------------------------------------------------------
 
 const musicSourceSchema = z.enum(['netease', 'tencent', 'kugou', 'bilibili', 'bandcamp', 'youtube'])
+export const lyricSourceSchema = z.enum(['netease', 'tencent', 'kugou', 'lrclib'])
+const lyricQuerySourceSchema = z.enum(['netease', 'tencent', 'kugou', 'bilibili', 'bandcamp', 'youtube', 'lrclib'])
 
 export const searchQuerySchema = z.object({
   source: musicSourceSchema,
@@ -259,8 +261,26 @@ export const urlQuerySchema = z.object({
 })
 
 export const lyricQuerySchema = z.object({
-  source: musicSourceSchema,
-  lyricId: z.string().min(1),
+  source: lyricQuerySourceSchema,
+  lyricId: z.string().min(1).max(200),
+})
+
+export const lyricCandidatesQuerySchema = z.object({
+  title: z.string().trim().min(1).max(300),
+  artist: z.string().trim().max(300).optional().default(''),
+  album: z.string().trim().max(300).optional().default(''),
+  duration: z.coerce.number().finite().nonnegative().optional().default(0),
+  keyword: z.string().trim().max(300).optional(),
+  sources: z.string().trim().max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(20).default(12),
+})
+
+export const lyricMatchQuerySchema = z.object({
+  title: z.string().trim().min(1).max(300),
+  artist: z.string().trim().max(300).optional().default(''),
+  album: z.string().trim().max(300).optional().default(''),
+  duration: z.coerce.number().finite().nonnegative().optional().default(0),
+  excludeSource: musicSourceSchema.optional(),
 })
 
 export const coverQuerySchema = z.object({

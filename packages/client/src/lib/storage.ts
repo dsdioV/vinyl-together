@@ -1,4 +1,4 @@
-import type { MusicSource } from '@music-together/shared'
+import type { LyricOverride, LyricSource, MusicSource } from '@music-together/shared'
 
 const PREFIX = 'mt-'
 
@@ -71,6 +71,7 @@ const LYRIC_ANCHORS = ['top', 'center', 'bottom'] as const
 
 /** 所有持久化设置项的默认值 — 供 store 层的 resettable 工厂使用 */
 export const SETTING_DEFAULTS = {
+  lyricAutoMatch: true,
   ttmlEnabled: true,
   ttmlDbUrl: 'https://amlldb.bikonoo.com/ncm-lyrics/%s.ttml',
   lyricAlignAnchor: 'center' as 'top' | 'center' | 'bottom',
@@ -147,6 +148,39 @@ export const storage = {
     return Math.max(10, Math.min(200, size))
   },
   setLyricRomanFontSize: (v: number) => safeSet('lyricRomanFontSize', String(v)),
+
+  // 跨平台自动匹配歌词（默认开启，仅本地生效）
+  getLyricAutoMatch: () => safeGet('lyricAutoMatch') !== 'false',
+  setLyricAutoMatch: (v: boolean) => safeSet('lyricAutoMatch', String(v)),
+
+  // 单曲本地歌词覆盖与偏移（仅对当前浏览器生效）
+  getLyricOverride: (trackKey: string): LyricOverride | null => {
+    if (!trackKey) return null
+    const map = safeGetJSON<Record<string, LyricOverride>>('lyric-overrides') ?? {}
+    const entry = map[trackKey]
+    if (!entry || !isValidLyricOverride(entry)) return null
+    return entry
+  },
+  saveLyricOverride: (trackKey: string, override: LyricOverride) => {
+    if (!trackKey || !isValidLyricOverride(override)) return
+    const map = safeGetJSON<Record<string, LyricOverride>>('lyric-overrides') ?? {}
+    map[trackKey] = {
+      source: override.source,
+      lyricId: override.lyricId,
+      offsetMs: Math.round(override.offsetMs),
+      ...(override.label ? { label: override.label } : {}),
+      savedAt: Date.now(),
+    }
+    safeSetJSON('lyric-overrides', pruneLyricOverrides(map))
+  },
+  removeLyricOverride: (trackKey: string) => {
+    if (!trackKey) return
+    const map = safeGetJSON<Record<string, LyricOverride>>('lyric-overrides') ?? {}
+    if (!(trackKey in map)) return
+    delete map[trackKey]
+    safeSetJSON('lyric-overrides', map)
+  },
+  clearAllLyricOverrides: () => safeRemove('lyric-overrides'),
 
   // TTML 在线逐词歌词
   getTtmlEnabled: () => safeGet('ttmlEnabled') !== 'false', // 默认开启
@@ -266,6 +300,44 @@ export function pruneRoomPasswords(
   const entries = Object.entries(map).filter(
     ([roomId, entry]) => roomId.length > 0 && typeof entry?.password === 'string' && entry.password.length > 0,
   )
+  if (entries.length <= limit) return Object.fromEntries(entries)
+  entries.sort((a, b) => (b[1].savedAt ?? 0) - (a[1].savedAt ?? 0))
+  return Object.fromEntries(entries.slice(0, limit))
+}
+
+/** 本地单曲歌词覆盖记忆上限（超过后淘汰最久未保存的记录） */
+export const MAX_LYRIC_OVERRIDES = 200
+
+const VALID_LYRIC_SOURCES: ReadonlySet<LyricSource> = new Set(['netease', 'tencent', 'kugou', 'lrclib'])
+
+function isValidLyricOverride(entry: unknown): entry is LyricOverride {
+  if (!entry || typeof entry !== 'object') return false
+  const o = entry as Partial<LyricOverride>
+  return (
+    typeof o.source === 'string' &&
+    VALID_LYRIC_SOURCES.has(o.source as LyricSource) &&
+    typeof o.lyricId === 'string' &&
+    o.lyricId.length > 0 &&
+    typeof o.offsetMs === 'number' &&
+    Number.isFinite(o.offsetMs)
+  )
+}
+
+/** 为曲目生成稳定的本地歌词记忆键（不依赖单次点歌的随机队列 ID） */
+export function getTrackLyricKey(track: { source: string; sourceId?: string; assetId?: string; id: string }): string {
+  const stableId = track.sourceId || track.assetId || track.id
+  return `${track.source}:${stableId}`
+}
+
+/**
+ * 淘汰超出上限的本地歌词覆盖记录，保留 savedAt 最新的 limit 条。
+ * 纯函数，便于单测（不触碰 localStorage）。
+ */
+export function pruneLyricOverrides(
+  map: Record<string, LyricOverride>,
+  limit: number = MAX_LYRIC_OVERRIDES,
+): Record<string, LyricOverride> {
+  const entries = Object.entries(map).filter(([trackKey, entry]) => trackKey.length > 0 && isValidLyricOverride(entry))
   if (entries.length <= limit) return Object.fromEntries(entries)
   entries.sort((a, b) => (b[1].savedAt ?? 0) - (a[1].savedAt ?? 0))
   return Object.fromEntries(entries.slice(0, limit))

@@ -2,6 +2,9 @@ import {
   searchQuerySchema,
   urlQuerySchema,
   lyricQuerySchema,
+  lyricSourceSchema,
+  lyricCandidatesQuerySchema,
+  lyricMatchQuerySchema,
   coverQuerySchema,
   playlistQuerySchema,
   playlistSearchQuerySchema,
@@ -9,11 +12,13 @@ import {
   defaultQueueTracksQuerySchema,
   sanitizeCoverProxyUrl,
   type DefaultQueueTrackRef,
+  type LyricSource,
   type MusicSource,
 } from '@music-together/shared'
 import { Router, type Router as RouterType, type Request, type Response } from 'express'
 import type { ZodSchema } from 'zod'
 import { musicProvider, PlaylistSearchLimitError, BANDCAMP_UA } from '../services/musicProvider.js'
+import { searchLyricCandidates, matchBestLyric } from '../services/lyricMatchService.js'
 import { KugouShortCodeError } from '../services/kugouShortCodeService.js'
 import * as authService from '../services/authService.js'
 import { roomRepo } from '../repositories/roomRepository.js'
@@ -359,6 +364,58 @@ router.get(
   validated(lyricQuerySchema, 'Get lyric', async (data, _req, res) => {
     const { source, lyricId } = data
     const result = await musicProvider.getLyric(source, lyricId)
+    res.json(result)
+  }),
+)
+
+router.get(
+  '/lyric/candidates',
+  validated(lyricCandidatesQuerySchema, 'Search lyric candidates', async (data, _req, res) => {
+    let sources: LyricSource[] | undefined
+    if (data.sources) {
+      const raw = data.sources
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+      const parsedSources: LyricSource[] = []
+      for (const s of raw) {
+        const parsed = lyricSourceSchema.safeParse(s)
+        if (!parsed.success) {
+          res.status(400).json({ error: `Invalid lyric source: ${s}` })
+          return
+        }
+        if (!parsedSources.includes(parsed.data)) {
+          parsedSources.push(parsed.data)
+        }
+      }
+      if (parsedSources.length > 0) {
+        sources = parsedSources
+      }
+    }
+
+    const candidates = await searchLyricCandidates({
+      title: data.title,
+      artist: data.artist,
+      album: data.album,
+      duration: data.duration,
+      keyword: data.keyword,
+      sources,
+      limit: data.limit,
+    })
+    res.json({ candidates })
+  }),
+)
+
+router.get(
+  '/lyric/match',
+  validated(lyricMatchQuerySchema, 'Match lyric', async (data, _req, res) => {
+    const result = await matchBestLyric({
+      title: data.title,
+      artist: data.artist,
+      album: data.album,
+      duration: data.duration,
+      excludeSource: data.excludeSource,
+    })
     res.json(result)
   }),
 )
