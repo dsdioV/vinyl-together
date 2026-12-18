@@ -1,4 +1,4 @@
-import { Howl, Howler } from 'howler'
+import { getPersistentAudioEngine } from './persistentAudio'
 
 let unlocked = false
 
@@ -8,26 +8,16 @@ export function isAudioUnlocked(): boolean {
 
 /**
  * Call within a real user interaction (click / keydown).
- * Unlocks the Howler global AudioContext so all subsequent
- * playback works without further interaction.
+ * Unlocks the single persistent HTMLAudioElement so all subsequent track
+ * transitions reuse the same user-activated media element in background/lock-screen.
  */
 export async function unlockAudio(): Promise<void> {
   if (unlocked) return
 
-  // 1. Resume Howler's global AudioContext
-  const ctx = Howler.ctx
-  if (ctx && ctx.state === 'suspended') {
-    await ctx.resume()
-  }
-
-  // 2. Play a silent WAV to force-activate (iOS Safari compat)
-  const silentHowl = new Howl({
-    src: ['data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA='],
-    volume: 0,
-    html5: true,
-  })
-  silentHowl.play()
-  silentHowl.once('end', () => silentHowl.unload())
-
+  await getPersistentAudioEngine().unlock()
   unlocked = true
+}
+
+export function resetAudioUnlockForTest(): void {
+  unlocked = false
 }

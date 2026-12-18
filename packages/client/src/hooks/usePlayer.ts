@@ -13,6 +13,7 @@ import {
   isLoadStalled,
   isPlaybackStartStalled,
   mayRetry,
+  shouldExecuteScheduledImmediately,
   LOCAL_PAUSED_STUCK_MS,
   RECONCILE_DEBOUNCE_MS,
   RECONCILE_INTERVAL_MS,
@@ -275,12 +276,20 @@ export function usePlayer() {
       )
 
       if (ct > 0 && data.playState.isPlaying && executeDelay > 0) {
-        if (playTimerRef.current) clearTimeout(playTimerRef.current)
-        playTimerRef.current = setTimeout(() => {
+        if (playTimerRef.current) {
+          clearTimeout(playTimerRef.current)
           playTimerRef.current = null
+        }
+        if (shouldExecuteScheduledImmediately(executeDelay, document.visibilityState)) {
           loadTrack(data.track, ct, data.playState.isPlaying)
           fetchLyric(data.track)
-        }, executeDelay)
+        } else {
+          playTimerRef.current = setTimeout(() => {
+            playTimerRef.current = null
+            loadTrack(data.track, ct, data.playState.isPlaying)
+            fetchLyric(data.track)
+          }, executeDelay)
+        }
         return
       }
 
@@ -288,15 +297,23 @@ export function usePlayer() {
         // New track from position 0: schedule load so playback begins at
         // the coordinated server-time.  We load with autoPlay=true and let
         // the scheduling delay account for buffering.
-        // When NTP is not yet calibrated, execute immediately (delay=0) to
-        // avoid wildly inaccurate scheduling from uncorrected local clocks.
+        // When NTP is not yet calibrated or the tab is hidden/locked, execute
+        // immediately to avoid clock skew or mobile background timer throttling.
         const delay = isCalibrated() ? Math.max(0, data.playState.serverTimeToExecute - getServerTime()) : 0
-        if (playTimerRef.current) clearTimeout(playTimerRef.current)
-        playTimerRef.current = setTimeout(() => {
+        if (playTimerRef.current) {
+          clearTimeout(playTimerRef.current)
           playTimerRef.current = null
+        }
+        if (shouldExecuteScheduledImmediately(delay, document.visibilityState)) {
           loadTrack(data.track, 0, data.playState.isPlaying)
           fetchLyric(data.track)
-        }, delay)
+        } else {
+          playTimerRef.current = setTimeout(() => {
+            playTimerRef.current = null
+            loadTrack(data.track, 0, data.playState.isPlaying)
+            fetchLyric(data.track)
+          }, delay)
+        }
       } else {
         // Mid-song join or currentTime > 0: load immediately and seek to
         // the expected position at the scheduled execution time.

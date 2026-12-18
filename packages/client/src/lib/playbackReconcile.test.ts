@@ -6,6 +6,7 @@ import {
   isPlaybackStartStalled,
   mayRetry,
   retryDelayForAttempt,
+  shouldExecuteScheduledImmediately,
   INITIAL_LOAD_TIMEOUT_MS,
   RECONCILE_RETRY_DELAYS_MS,
   type LoadProgress,
@@ -107,5 +108,20 @@ describe('estimateRoomPosition', () => {
 
   it('时长为 0/未知时不收敛', () => {
     expect(estimateRoomPosition({ isPlaying: true, currentTime: 0, serverTimestamp: 0 }, 5_000, 0)).toBe(5)
+  })
+})
+
+describe('shouldExecuteScheduledImmediately', () => {
+  it('后台/锁屏标签页忽略调度延迟，立即执行以免被浏览器节流 setTimeout', () => {
+    expect(shouldExecuteScheduledImmediately(350, 'hidden')).toBe(true)
+  })
+
+  it('前台且存在正向调度延迟时保留定时同步', () => {
+    expect(shouldExecuteScheduledImmediately(350, 'visible')).toBe(false)
+  })
+
+  it('延迟 <= 0 时无论前后台都立即执行', () => {
+    expect(shouldExecuteScheduledImmediately(0, 'visible')).toBe(true)
+    expect(shouldExecuteScheduledImmediately(-50, 'visible')).toBe(true)
   })
 })

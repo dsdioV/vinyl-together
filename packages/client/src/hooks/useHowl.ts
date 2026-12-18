@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef } from 'react'
-import { Howl } from 'howler'
 import type { Track } from '@music-together/shared'
 import { usePlayerStore } from '@/stores/playerStore'
 import {
@@ -11,18 +10,18 @@ import {
 } from '@/lib/constants'
 import { toast } from 'sonner'
 import { resolveLocalAudioMediaUrl } from '@/lib/utils'
-import { getHowlSourceFormats } from '@/lib/localAudioPlayback'
+import { getPersistentAudioEngine, type AudioPlayerHandle } from '@/lib/persistentAudio'
 import type { LoadProgress } from '@/lib/playbackReconcile'
 
-/** Max wait (ms) for Howler `unlock` event before giving up and skipping */
+/** Max wait (ms) for autoplay unlock recovery before giving up in foreground */
 const PLAY_ERROR_TIMEOUT_MS = 3000
 
 /** If playback reports playing() but currentTime doesn't advance for this
  *  many milliseconds, treat it as stalled (network drop mid-stream). */
 const STALLED_TIMEOUT_MS = 8000
 
-/** Delay between retries when onplay fails to fire after howl.play().
- *  Retries continue indefinitely until onplay fires or the track changes,
+/** Delay between retries when onplay fails to fire after play().
+ *  Retries continue until onplay fires or the track changes,
  *  so a temporary network issue won't cause the user to miss the song. */
 const PLAY_START_RETRY_DELAY_MS = 2000
 
@@ -45,17 +44,20 @@ const RELATIVE_URL_SOURCES: ReadonlySet<Track['source']> = new Set([
 ])
 
 /**
- * Manages a Howl audio instance with two-phase loading strategy:
- * Phase 1: Create Howl with volume=0 (silent)
- * Phase 2: onload → seek to target → delay → fade-in unmute
+ * Manages the room's persistent HTML5 audio playback with two-phase loading:
+ * Phase 1: Reuse the single unlocked `<audio>` node with volume=0 (silent)
+ * Phase 2: loadedmetadata → seek to target → fade-in unmute (or immediate unmute in background)
  */
 export function useHowl(onTrackEnd: () => void) {
-  const howlRef = useRef<Howl | null>(null)
+  const howlRef = useRef<AudioPlayerHandle | null>(null)
   const soundIdRef = useRef<number | undefined>(undefined)
   const animFrameRef = useRef<number>(0)
   const syncReadyRef = useRef(false)
   const unmuteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const playErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const playStartRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const unlockCleanupRef = useRef<(() => void) | null>(null)
   const lastTimeUpdateRef = useRef(0)
   const stalledRef = useRef<{ lastSeek: number; since: number }>({ lastSeek: -1, since: 0 })
   const trackTitleRef = useRef<string>('')
@@ -83,6 +85,29 @@ export function useHowl(onTrackEnd: () => void) {
   // Use selectors for the one reactive value we need (volume sync effect)
   const volume = usePlayerStore((s) => s.volume)
 
+  const clearPendingTimers = useCallback(() => {
+    if (unmuteTimerRef.current) {
+      clearTimeout(unmuteTimerRef.current)
+      unmuteTimerRef.current = null
+    }
+    if (playErrorTimerRef.current) {
+      clearTimeout(playErrorTimerRef.current)
+      playErrorTimerRef.current = null
+    }
+    if (playStartRetryTimerRef.current) {
+      clearTimeout(playStartRetryTimerRef.current)
+      playStartRetryTimerRef.current = null
+    }
+    if (fallbackTimerRef.current) {
+      clearTimeout(fallbackTimerRef.current)
+      fallbackTimerRef.current = null
+    }
+    if (unlockCleanupRef.current) {
+      unlockCleanupRef.current()
+      unlockCleanupRef.current = null
+    }
+  }, [])
+
   // Throttled time update loop with stalled detection
   const startTimeUpdate = useCallback(() => {
     cancelAnimationFrame(animFrameRef.current)
@@ -92,7 +117,7 @@ export function useHowl(onTrackEnd: () => void) {
         const now = performance.now()
         if (now - lastTimeUpdateRef.current >= CURRENT_TIME_THROTTLE_MS) {
           lastTimeUpdateRef.current = now
-          const seekVal = howlRef.current.seek() as number
+          const seekVal = howlRef.current.seek()
           usePlayerStore.getState().setCurrentTime(seekVal)
 
           // Stalled detection: if currentTime hasn't moved for STALLED_TIMEOUT_MS
@@ -122,29 +147,11 @@ export function useHowl(onTrackEnd: () => void) {
     cancelAnimationFrame(animFrameRef.current)
   }, [])
 
-  // Load and play a track
+  // Load and play a track on the persistent HTMLAudioElement
   const loadTrack = useCallback(
     (track: Track, seekTo?: number, autoPlay = true) => {
-      if (unmuteTimerRef.current) {
-        clearTimeout(unmuteTimerRef.current)
-        unmuteTimerRef.current = null
-      }
-      // Clear any pending play-error timeout from the previous track so it
-      // doesn't fire onTrackEnd() and skip the new track being loaded.
-      if (playErrorTimerRef.current) {
-        clearTimeout(playErrorTimerRef.current)
-        playErrorTimerRef.current = null
-      }
-
-      if (howlRef.current) {
-        try {
-          howlRef.current.unload()
-        } catch {
-          /* ignore */
-        }
-        howlRef.current = null
-        stopTimeUpdate()
-      }
+      clearPendingTimers()
+      stopTimeUpdate()
 
       syncReadyRef.current = false
       soundIdRef.current = undefined
@@ -168,7 +175,17 @@ export function useHowl(onTrackEnd: () => void) {
       loadStateRef.current = loadProgress
 
       const initialUrl = track.streamUrl
-      if (!initialUrl) return
+      if (!initialUrl) {
+        if (howlRef.current) {
+          try {
+            howlRef.current.unload()
+          } catch {
+            /* ignore */
+          }
+          howlRef.current = null
+        }
+        return
+      }
 
       const selectedUrl =
         fallbackAttemptedRef.current && RELATIVE_URL_SOURCES.has(track.source) && track.fallbackStreamUrl
@@ -179,179 +196,219 @@ export function useHowl(onTrackEnd: () => void) {
       const streamUrl = RELATIVE_URL_SOURCES.has(track.source)
         ? (resolveLocalAudioMediaUrl(selectedUrl) ?? selectedUrl)
         : selectedUrl
-      // Howler's format array is positional to `src`, not a codec preference
-      // list. A single local URL therefore needs its actual generated format;
-      // otherwise a WebView without FLAC support would reject even the MP3
-      // primary/fallback before handing the URL to HTMLAudioElement.
-      const format = getHowlSourceFormats(track, fallbackAttemptedRef.current)
 
       const loadStartTime = Date.now()
       const currentVolume = usePlayerStore.getState().volume
+      const isHiddenOnLoad = typeof document !== 'undefined' && document.visibilityState === 'hidden'
+      let firstPlayHandled = false
 
-      const howl = new Howl({
-        src: [streamUrl],
-        html5: true,
-        format,
-        volume: 0,
-        onload: () => {
-          if (howlRef.current !== howl) return // Stale instance guard
-          loadProgress.loaded = true
-          const d = howl.duration()
-          if (Number.isFinite(d) && d > 0) {
-            usePlayerStore.getState().setDuration(d)
-          }
-          if (autoPlay) {
-            if (seekTo && seekTo > 0) {
-              // Update store immediately so AMLL lyrics jump to correct position
-              usePlayerStore.getState().setCurrentTime(seekTo)
+      const player = getPersistentAudioEngine().load(
+        streamUrl,
+        {
+          onLoad: () => {
+            if (howlRef.current !== player) return // Stale handle guard
+            loadProgress.loaded = true
+            const d = player.duration()
+            if (Number.isFinite(d) && d > 0) {
+              usePlayerStore.getState().setDuration(d)
             }
-            soundIdRef.current = howl.play()
-            // If onplay doesn't fire within PLAY_START_RETRY_DELAY_MS, the
-            // stream likely failed to start (network/routing issue on this
-            // client).  Retry locally (re-load the Howl with the same URL) —
-            // this does NOT emit any socket event, so other listeners in the
-            // room are completely unaffected.  Retries continue indefinitely
-            // until onplay fires or the track changes.
-            const retryTimer = setTimeout(() => {
-              if (howlRef.current !== howl) return // stale — newer track loaded
-              if (playStartedRef.current) return // onplay fired after all
-              if (!retryToastShownRef.current) {
-                retryToastShownRef.current = true
-                toast.error('歌曲加载中，请稍候…')
+            if (autoPlay) {
+              if (seekTo && seekTo > 0) {
+                // Update store immediately so AMLL lyrics jump to correct position
+                usePlayerStore.getState().setCurrentTime(seekTo)
+                player.seek(seekTo)
               }
-              console.warn('onload: onplay never fired, retrying...')
-              const params = lastLoadParamsRef.current
-              if (params) {
-                // Unload the current Howl so loadTrack starts fresh
-                try {
-                  howl.unload()
-                } catch {
-                  /* ignore */
+              soundIdRef.current = player.play()
+              // If play doesn't fire within PLAY_START_RETRY_DELAY_MS, retry locally
+              // without emitting any socket event.
+              if (playStartRetryTimerRef.current) clearTimeout(playStartRetryTimerRef.current)
+              playStartRetryTimerRef.current = setTimeout(() => {
+                playStartRetryTimerRef.current = null
+                if (howlRef.current !== player) return // stale — newer track loaded
+                if (playStartedRef.current) return // play fired after all
+                if (!retryToastShownRef.current) {
+                  retryToastShownRef.current = true
+                  toast.error('歌曲加载中，请稍候…')
                 }
-                if (howlRef.current === howl) howlRef.current = null
-                setTimeout(() => {
-                  if (lastLoadParamsRef.current !== params) return
-                  preserveFallbackForTrackRef.current = params.track
-                  loadTrackRef.current?.(params.track, params.seekTo, params.autoPlay)
-                }, PLAY_START_RETRY_DELAY_MS)
-              }
-            }, PLAY_START_RETRY_DELAY_MS)
-            // Cancel the retry timer if onplay fires normally
-            howl.once('play', () => {
-              clearTimeout(retryTimer)
-              if (howlRef.current !== howl) return
-              playStartedRef.current = true
-              const elapsed = (Date.now() - loadStartTime) / 1000
-              const seekTarget = (seekTo ?? 0) + Math.min(elapsed, MAX_LOAD_COMPENSATION_S)
-              // seekTo > 0: must seek to correct position (+ loading compensation)
-              // seekTo === 0: only compensate if loading took significant time
-              if ((seekTo && seekTo > 0) || elapsed > LOAD_COMPENSATION_THRESHOLD_S) {
-                howl.seek(seekTarget)
-              }
-            })
-            unmuteTimerRef.current = setTimeout(
-              () => {
-                if (howlRef.current === howl) {
-                  const latestVolume = usePlayerStore.getState().volume
-                  howl.fade(0, latestVolume, 200) // Smooth fade-in with latest volume
-                  syncReadyRef.current = true
+                console.warn('onload: onplay never fired, retrying...')
+                const params = lastLoadParamsRef.current
+                if (params) {
+                  fallbackTimerRef.current = setTimeout(() => {
+                    fallbackTimerRef.current = null
+                    if (lastLoadParamsRef.current !== params) return
+                    preserveFallbackForTrackRef.current = params.track
+                    loadTrackRef.current?.(params.track, params.seekTo, params.autoPlay)
+                  }, PLAY_START_RETRY_DELAY_MS)
                 }
-              },
-              seekTo && seekTo > 0 ? HOWL_UNMUTE_DELAY_SEEK_MS : HOWL_UNMUTE_DELAY_DEFAULT_MS,
-            )
-          } else {
-            if (seekTo && seekTo > 0) howl.seek(seekTo)
-            howl.volume(currentVolume)
-            usePlayerStore.getState().setCurrentTime(seekTo ?? 0)
-            syncReadyRef.current = true
-          }
-        },
-        onplay: () => {
-          if (howlRef.current !== howl) return
-          loadProgress.playedOnce = true
-          playStartedRef.current = true
-          usePlayerStore.getState().setIsPlaying(true)
-          const dur = howl.duration()
-          if (Number.isFinite(dur) && dur > 0) {
-            usePlayerStore.getState().setDuration(dur)
-          }
-          startTimeUpdate()
-        },
-        onpause: () => {
-          if (howlRef.current !== howl) return
-          usePlayerStore.getState().setIsPlaying(false)
-          stopTimeUpdate()
-        },
-        onend: () => {
-          if (howlRef.current !== howl) return
-          usePlayerStore.getState().setIsPlaying(false)
-          stopTimeUpdate()
-          onTrackEnd()
-        },
-        onloaderror: (_id, msg) => {
-          // If a newer track has been loaded, this Howl is stale — ignore.
-          if (howlRef.current !== howl) return
-          if (!retryRef.current) {
-            retryRef.current = true
-            console.warn('Howl load error, retrying:', msg)
-            howl.load()
-            return
-          }
-          if (RELATIVE_URL_SOURCES.has(track.source) && track.fallbackStreamUrl && !fallbackAttemptedRef.current) {
-            fallbackAttemptedRef.current = true
-            retryRef.current = false
-            console.warn('Local audio primary output failed; trying compatibility fallback:', msg)
-            toast.info(`「${track.title}」正在切换备用音源`)
-            try {
-              howl.unload()
-            } catch {
-              /* ignore */
+              }, PLAY_START_RETRY_DELAY_MS)
+
+              const hiddenNow = typeof document !== 'undefined' && document.visibilityState === 'hidden'
+              if (hiddenNow || isHiddenOnLoad) {
+                // Background/lock-screen tabs throttle timers; unmute immediately
+                // so the next track never plays silently while locked.
+                player.volume(usePlayerStore.getState().volume)
+                syncReadyRef.current = true
+              } else {
+                unmuteTimerRef.current = setTimeout(
+                  () => {
+                    unmuteTimerRef.current = null
+                    if (howlRef.current === player) {
+                      const latestVolume = usePlayerStore.getState().volume
+                      player.fade(0, latestVolume, 200)
+                      syncReadyRef.current = true
+                    }
+                  },
+                  seekTo && seekTo > 0 ? HOWL_UNMUTE_DELAY_SEEK_MS : HOWL_UNMUTE_DELAY_DEFAULT_MS,
+                )
+              }
+            } else {
+              if (seekTo && seekTo > 0) player.seek(seekTo)
+              player.volume(currentVolume)
+              usePlayerStore.getState().setCurrentTime(seekTo ?? 0)
+              syncReadyRef.current = true
             }
-            if (howlRef.current === howl) howlRef.current = null
-            const params = lastLoadParamsRef.current
-            if (params) {
-              // Defer construction until Howler has released the failed
-              // HTMLAudioElement, otherwise Safari can retain the old source.
-              setTimeout(() => {
-                if (lastLoadParamsRef.current !== params) return
-                preserveFallbackForTrackRef.current = params.track
-                loadTrackRef.current?.(params.track, params.seekTo, params.autoPlay)
-              }, 0)
+          },
+          onPlay: () => {
+            if (howlRef.current !== player) return
+            if (playStartRetryTimerRef.current) {
+              clearTimeout(playStartRetryTimerRef.current)
+              playStartRetryTimerRef.current = null
             }
-            return
-          }
-          retryRef.current = false
-          console.error('Howl load error (after retry):', msg)
-          toast.error(`「${trackTitleRef.current}」加载失败，已跳到下一首`)
-          onTrackEnd()
-        },
-        onplayerror: function (soundId: number) {
-          // Try to recover via Howler unlock; give up after timeout
-          if (playErrorTimerRef.current) clearTimeout(playErrorTimerRef.current)
-          playErrorTimerRef.current = setTimeout(() => {
-            playErrorTimerRef.current = null
-            console.warn('Howl unlock timeout, skipping track')
-            toast.error('播放失败，已跳到下一首')
-            onTrackEnd()
-          }, PLAY_ERROR_TIMEOUT_MS)
-          howl.once('unlock', () => {
-            if (howlRef.current !== howl) return // Already switched or unmounted
             if (playErrorTimerRef.current) {
               clearTimeout(playErrorTimerRef.current)
               playErrorTimerRef.current = null
             }
-            howl.play(soundId)
-          })
-        },
-      })
+            if (unlockCleanupRef.current) {
+              unlockCleanupRef.current()
+              unlockCleanupRef.current = null
+            }
+            loadProgress.playedOnce = true
+            playStartedRef.current = true
+            if (!firstPlayHandled) {
+              firstPlayHandled = true
+              const elapsed = (Date.now() - loadStartTime) / 1000
+              const seekTarget = (seekTo ?? 0) + Math.min(elapsed, MAX_LOAD_COMPENSATION_S)
+              if ((seekTo && seekTo > 0) || elapsed > LOAD_COMPENSATION_THRESHOLD_S) {
+                player.seek(seekTarget)
+              }
+            }
+            usePlayerStore.getState().setIsPlaying(true)
+            const dur = player.duration()
+            if (Number.isFinite(dur) && dur > 0) {
+              usePlayerStore.getState().setDuration(dur)
+            }
+            startTimeUpdate()
+          },
+          onPause: () => {
+            if (howlRef.current !== player) return
+            usePlayerStore.getState().setIsPlaying(false)
+            stopTimeUpdate()
+          },
+          onEnd: () => {
+            if (howlRef.current !== player) return
+            usePlayerStore.getState().setIsPlaying(false)
+            stopTimeUpdate()
+            onTrackEnd()
+          },
+          onTimeUpdate: (currentTime) => {
+            if (howlRef.current !== player) return
+            // rAF pauses while hidden/locked; native timeupdate keeps store position current.
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+              usePlayerStore.getState().setCurrentTime(currentTime)
+            }
+          },
+          onLoadError: (err) => {
+            if (howlRef.current !== player) return
+            if (!retryRef.current) {
+              retryRef.current = true
+              console.warn('Audio load error, retrying:', err?.message ?? err?.code)
+              player.load()
+              return
+            }
+            if (RELATIVE_URL_SOURCES.has(track.source) && track.fallbackStreamUrl && !fallbackAttemptedRef.current) {
+              fallbackAttemptedRef.current = true
+              retryRef.current = false
+              console.warn('Local audio primary output failed; trying compatibility fallback:', err?.message ?? err?.code)
+              toast.info(`「${track.title}」正在切换备用音源`)
+              const params = lastLoadParamsRef.current
+              if (params) {
+                fallbackTimerRef.current = setTimeout(() => {
+                  fallbackTimerRef.current = null
+                  if (lastLoadParamsRef.current !== params) return
+                  preserveFallbackForTrackRef.current = params.track
+                  loadTrackRef.current?.(params.track, params.seekTo, params.autoPlay)
+                }, 0)
+              }
+              return
+            }
+            retryRef.current = false
+            console.error('Audio load error (after retry):', err?.message ?? err?.code)
+            toast.error(`「${trackTitleRef.current}」加载失败，已跳到下一首`)
+            onTrackEnd()
+          },
+          onPlayError: (err) => {
+            if (howlRef.current !== player) return
+            console.warn('Audio play rejected:', err)
 
-      howlRef.current = howl
+            if (unlockCleanupRef.current) {
+              unlockCleanupRef.current()
+              unlockCleanupRef.current = null
+            }
+
+            const retryOnGesture = () => {
+              if (howlRef.current !== player) return
+              if (unlockCleanupRef.current) {
+                unlockCleanupRef.current()
+                unlockCleanupRef.current = null
+              }
+              if (playErrorTimerRef.current) {
+                clearTimeout(playErrorTimerRef.current)
+                playErrorTimerRef.current = null
+              }
+              player.play()
+            }
+
+            const onVisReturn = () => {
+              if (document.visibilityState === 'visible') {
+                retryOnGesture()
+              }
+            }
+
+            window.addEventListener('pointerdown', retryOnGesture, { once: true })
+            window.addEventListener('keydown', retryOnGesture, { once: true })
+            window.addEventListener('touchend', retryOnGesture, { once: true })
+            document.addEventListener('visibilitychange', onVisReturn)
+            unlockCleanupRef.current = () => {
+              window.removeEventListener('pointerdown', retryOnGesture)
+              window.removeEventListener('keydown', retryOnGesture)
+              window.removeEventListener('touchend', retryOnGesture)
+              document.removeEventListener('visibilitychange', onVisReturn)
+            }
+
+            // Never skip the room's song solely because a hidden/locked tab rejected autoplay.
+            const hiddenNow = typeof document !== 'undefined' && document.visibilityState === 'hidden'
+            if (!hiddenNow) {
+              if (playErrorTimerRef.current) clearTimeout(playErrorTimerRef.current)
+              playErrorTimerRef.current = setTimeout(() => {
+                playErrorTimerRef.current = null
+                if (howlRef.current !== player || playStartedRef.current) return
+                console.warn('Audio unlock timeout, skipping track')
+                toast.error('播放失败，已跳到下一首')
+                onTrackEnd()
+              }, PLAY_ERROR_TIMEOUT_MS)
+            }
+          },
+        },
+        { volume: autoPlay && !isHiddenOnLoad ? 0 : currentVolume },
+      )
+
+      howlRef.current = player
       usePlayerStore.getState().setCurrentTrack(track)
     },
-    [onTrackEnd, startTimeUpdate, stopTimeUpdate],
+    [clearPendingTimers, onTrackEnd, startTimeUpdate, stopTimeUpdate],
   )
 
-  // Retry timers are created inside loadTrack's Howler callbacks. Keep a ref
+  // Retry timers are created inside loadTrack's callbacks. Keep a ref
   // to the latest callback so those timers do not close over a stale render.
   useEffect(() => {
     loadTrackRef.current = loadTrack
@@ -370,14 +427,7 @@ export function useHowl(onTrackEnd: () => void) {
   // Cleanup on unmount
   useEffect(() => {
     return () => {
-      if (unmuteTimerRef.current) {
-        clearTimeout(unmuteTimerRef.current)
-        unmuteTimerRef.current = null
-      }
-      if (playErrorTimerRef.current) {
-        clearTimeout(playErrorTimerRef.current)
-        playErrorTimerRef.current = null
-      }
+      clearPendingTimers()
       if (howlRef.current) {
         try {
           howlRef.current.unload()
@@ -389,7 +439,7 @@ export function useHowl(onTrackEnd: () => void) {
       preserveFallbackForTrackRef.current = null
       stopTimeUpdate()
     }
-  }, [stopTimeUpdate])
+  }, [clearPendingTimers, stopTimeUpdate])
 
   return { howlRef, soundIdRef, loadTrack, loadStateRef }
 }

@@ -104,3 +104,15 @@ export function estimateRoomPosition(
   if (duration && duration > 0) return Math.min(position, duration)
   return position
 }
+
+/**
+ * 定时执行是否应当跳过 `setTimeout` 立即触发。
+ * 后台/锁屏标签页中浏览器会严重节流甚至冻结 `setTimeout`，若切歌或播放控制
+ * 仍走延迟定时器，会把本应立刻接续的切歌拖成静音空窗，导致移动端丢失音频焦点。
+ */
+export function shouldExecuteScheduledImmediately(
+  delayMs: number,
+  visibilityState: DocumentVisibilityState = typeof document !== 'undefined' ? document.visibilityState : 'visible',
+): boolean {
+  return delayMs <= 0 || visibilityState === 'hidden'
+}

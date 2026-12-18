@@ -14,9 +14,10 @@ import { usePlayerStore } from '@/stores/playerStore'
 import { useRoomStore } from '@/stores/roomStore'
 import type { ScheduledPlayState, Track } from '@music-together/shared'
 import { EVENTS } from '@music-together/shared'
-import type { Howl } from 'howler'
 import { useEffect, useRef, type RefObject } from 'react'
 import { shouldReloadLocalAudioOnResume } from '@/lib/localAudioPlayback'
+import type { AudioPlayerHandle } from '@/lib/persistentAudio'
+import { shouldExecuteScheduledImmediately } from '@/lib/playbackReconcile'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -55,7 +56,7 @@ function scheduleDelay(serverTimeToExecute: number): number {
  * buffer time to stabilise.
  */
 export function usePlayerSync(
-  howlRef: RefObject<Howl | null>,
+  howlRef: RefObject<AudioPlayerHandle | null>,
   soundIdRef: RefObject<number | undefined>,
   loadTrack: (track: Track, seekTo?: number, autoPlay?: boolean) => void,
   options?: {
@@ -90,14 +91,24 @@ export function usePlayerSync(
   // Scheduled action handlers
   // -----------------------------------------------------------------------
   useEffect(() => {
-    // -- SEEK ---------------------------------------------------------------
-    const onSeek = (data: { playState: ScheduledPlayState }) => {
+    const runScheduled = (delay: number, fn: () => void) => {
       clearScheduled()
       const id = ++actionIdRef.current
-      const delay = scheduleDelay(data.playState.serverTimeToExecute)
-
+      if (shouldExecuteScheduledImmediately(delay, document.visibilityState)) {
+        fn()
+        return
+      }
       scheduledTimerRef.current = setTimeout(() => {
         if (actionIdRef.current !== id) return // stale callback
+        fn()
+      }, delay)
+    }
+
+    // -- SEEK ---------------------------------------------------------------
+    const onSeek = (data: { playState: ScheduledPlayState }) => {
+      const delay = scheduleDelay(data.playState.serverTimeToExecute)
+
+      runScheduled(delay, () => {
         if (howlRef.current) {
           howlRef.current.seek(data.playState.currentTime)
           if (howlRef.current.rate() !== 1) howlRef.current.rate(1)
@@ -111,17 +122,14 @@ export function usePlayerSync(
             serverTimestamp: data.playState.serverTimestamp,
           },
         })
-      }, delay)
+      })
     }
 
     // -- PAUSE --------------------------------------------------------------
     const onPause = (data: { playState: ScheduledPlayState }) => {
-      clearScheduled()
-      const id = ++actionIdRef.current
       const delay = scheduleDelay(data.playState.serverTimeToExecute)
 
-      scheduledTimerRef.current = setTimeout(() => {
-        if (actionIdRef.current !== id) return // stale callback
+      runScheduled(delay, () => {
         if (howlRef.current && soundIdRef.current !== undefined) {
           howlRef.current.pause(soundIdRef.current)
           // Sync to the server's authoritative time snapshot
@@ -138,17 +146,14 @@ export function usePlayerSync(
             serverTimestamp: data.playState.serverTimestamp,
           },
         })
-      }, delay)
+      })
     }
 
     // -- RESUME -------------------------------------------------------------
     const onResume = (data: { playState: ScheduledPlayState; track?: Track }) => {
-      clearScheduled()
-      const id = ++actionIdRef.current
       const delay = scheduleDelay(data.playState.serverTimeToExecute)
 
-      scheduledTimerRef.current = setTimeout(() => {
-        if (actionIdRef.current !== id) return // stale callback
+      runScheduled(delay, () => {
         if (
           data.track &&
           (!howlRef.current ||
@@ -210,7 +215,7 @@ export function usePlayerSync(
             serverTimestamp: data.playState.serverTimestamp,
           },
         })
-      }, delay)
+      })
     }
 
     // -- NEW TRACK (PLAYER_PLAY) ---------------------------------------------
