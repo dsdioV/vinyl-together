@@ -10,6 +10,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    setupFiles: ['./vitest.setup.ts'],
     // .tsx 覆盖 React 组件测试（文件内用 // @vitest-environment jsdom 指定 DOM 环境）
     include: ['packages/*/src/**/*.test.{ts,tsx}'],
   },

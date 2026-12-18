@@ -1,4 +1,4 @@
-import { Copy, Ellipsis, LogOut, Search, Settings, Users, Wifi, WifiOff } from 'lucide-react'
+import { Copy, Ellipsis, LogOut, Palette, Search, Settings, Users, Wifi, WifiOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
@@ -20,11 +20,18 @@ import type { SearchDialogSection } from '@/components/Overlays/SearchDialog'
 interface RoomHeaderProps {
   onOpenSearch: (section?: SearchDialogSection) => void
   onOpenSettings: () => void
+  onOpenAppearance: () => void
   onOpenMembers: () => void
   onLeaveRoom: () => void
 }
 
-export function RoomHeader({ onOpenSearch, onOpenSettings, onOpenMembers, onLeaveRoom }: RoomHeaderProps) {
+export function RoomHeader({
+  onOpenSearch,
+  onOpenSettings,
+  onOpenAppearance,
+  onOpenMembers,
+  onLeaveRoom,
+}: RoomHeaderProps) {
   // Fine-grained selectors to avoid re-renders from queue/playState changes
   const roomName = useRoomStore((s) => s.room?.name)
   const roomId = useRoomStore((s) => s.room?.id)
@@ -72,7 +79,7 @@ export function RoomHeader({ onOpenSearch, onOpenSettings, onOpenMembers, onLeav
   }
 
   return (
-    <header className="flex items-center justify-between border-b border-border/50 bg-background/95 px-2 py-2 backdrop-blur-sm sm:px-4">
+    <header className="relative z-10 flex items-center justify-between border-b border-border/50 bg-background/80 px-2 py-2 backdrop-blur-xl sm:px-4">
       <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
         {roomId && (
           <>
@@ -166,6 +173,22 @@ export function RoomHeader({ onOpenSearch, onOpenSettings, onOpenMembers, onLeav
           </TooltipContent>
         </Tooltip>
 
+        {/* Desktop: quick appearance entry */}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="hidden h-8 w-8 min-h-11 min-w-11 sm:flex sm:min-h-0 sm:min-w-0"
+              onClick={onOpenAppearance}
+              aria-label="主题与背景"
+            >
+              <Palette className="h-4 w-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>主题与背景</TooltipContent>
+        </Tooltip>
+
         {/* Desktop: inline settings & leave buttons */}
         <Tooltip>
           <TooltipTrigger asChild>
@@ -210,6 +233,10 @@ export function RoomHeader({ onOpenSearch, onOpenSettings, onOpenMembers, onLeav
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={onOpenAppearance}>
+              <Palette className="mr-2 h-4 w-4" />
+              主题与背景
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={onOpenSettings}>
               <Settings className="mr-2 h-4 w-4" />
               设置

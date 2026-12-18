@@ -36,7 +36,7 @@ function VolumeControl({
             <Button
               variant="ghost"
               size="icon"
-              className="h-9 w-9 text-white/70 hover:bg-white/10 active:scale-90 transition-transform"
+              className="h-9 w-9 text-stage/70 transition-transform hover:bg-stage/10 hover:text-stage active:scale-90"
               aria-label={volume === 0 ? '取消静音' : '调节音量'}
             >
               {volume === 0 ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}
@@ -45,11 +45,18 @@ function VolumeControl({
         </TooltipTrigger>
         <TooltipContent>音量</TooltipContent>
         <PopoverContent side="top" align="center" className="flex w-44 items-center gap-2 rounded-xl px-3 py-2">
-          <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0 text-white/70" onClick={toggleMute}>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
+            onClick={toggleMute}
+          >
             {volume === 0 ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
           </Button>
           <Slider min={0} max={100} value={[volume * 100]} onValueChange={([v]) => setVolume(v / 100)} />
-          <span className="w-8 shrink-0 text-right text-xs tabular-nums text-white/50">{Math.round(volume * 100)}</span>
+          <span className="w-8 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+            {Math.round(volume * 100)}
+          </span>
         </PopoverContent>
       </Popover>
     </Tooltip>
@@ -101,7 +108,7 @@ export const SongInfoBar = memo(function SongInfoBar({ onOpenChat, chatUnreadCou
             initial={{ fontSize: 18 }}
             animate={{ fontSize: 20 }}
             transition={SPRING}
-            className="font-bold leading-tight text-white/90"
+            className="font-bold leading-tight text-stage/90"
           >
             <MarqueeText>{currentTrack?.title ?? '暂无歌曲'}</MarqueeText>
           </motion.div>
@@ -109,7 +116,7 @@ export const SongInfoBar = memo(function SongInfoBar({ onOpenChat, chatUnreadCou
             initial={{ fontSize: 16 }}
             animate={{ fontSize: 14 }}
             transition={SPRING}
-            className="text-white/50"
+            className="text-stage/50"
           >
             <MarqueeText>{currentTrack ? currentTrack.artist.join(' / ') : '点击搜索添加歌曲到队列'}</MarqueeText>
           </motion.div>
@@ -125,7 +132,7 @@ export const SongInfoBar = memo(function SongInfoBar({ onOpenChat, chatUnreadCou
                   href={getSourceUrl(currentTrack) ?? undefined}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-md text-white/70 hover:bg-white/10 hover:text-white active:scale-90 transition-transform"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-md text-stage/70 transition-transform hover:bg-stage/10 hover:text-stage active:scale-90"
                   aria-label={`在源平台打开 ${currentTrack.title}`}
                 >
                   <ExternalLink className="size-4" />
@@ -140,13 +147,13 @@ export const SongInfoBar = memo(function SongInfoBar({ onOpenChat, chatUnreadCou
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="relative h-9 w-9 text-white/70 hover:bg-white/10"
+                  className="relative h-9 w-9 text-stage/70 hover:bg-stage/10 hover:text-stage"
                   onClick={onOpenChat}
                   aria-label="聊天"
                 >
                   <MessageSquare className="size-5" />
                   {chatUnreadCount > 0 && (
-                    <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-white/90 px-1 text-[10px] font-semibold leading-none text-black">
+                    <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-stage px-1 text-[10px] font-semibold leading-none text-[color:var(--stage-inverse)]">
                       {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
                     </span>
                   )}

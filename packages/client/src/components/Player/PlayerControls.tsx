@@ -8,7 +8,18 @@ import { usePlayerStore } from '@/stores/playerStore'
 import { useRoomStore } from '@/stores/roomStore'
 import type { PlayMode, VoteAction } from '@music-together/shared'
 import { TIMING } from '@music-together/shared'
-import { ArrowRightToLine, Clock, ListMusic, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward } from 'lucide-react'
+import {
+  ArrowRightToLine,
+  Clock,
+  ListMusic,
+  Pause,
+  Play,
+  Repeat,
+  Repeat1,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+} from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { memo, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
@@ -129,8 +140,8 @@ export const PlayerControls = memo(function PlayerControls({
             className="w-full"
           />
           <div className="flex w-full justify-between">
-            <span className="text-xs text-white/50 tabular-nums">{formatTime(isSeeking ? seekTime : currentTime)}</span>
-            <span className="text-xs text-white/50 tabular-nums">{formatTime(duration)}</span>
+            <span className="text-xs text-stage/50 tabular-nums">{formatTime(isSeeking ? seekTime : currentTime)}</span>
+            <span className="text-xs text-stage/50 tabular-nums">{formatTime(duration)}</span>
           </div>
         </div>
 
@@ -146,7 +157,7 @@ export const PlayerControls = memo(function PlayerControls({
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-9 w-9 text-white/70 hover:bg-white/10"
+                        className="h-9 w-9 text-stage/70 hover:bg-stage/10 hover:text-stage"
                         aria-label={modeConfig.label}
                       >
                         <AnimatePresence mode="wait" initial={false}>
@@ -166,11 +177,7 @@ export const PlayerControls = memo(function PlayerControls({
                 </TooltipTrigger>
                 <TooltipContent>{modeConfig.label}</TooltipContent>
               </Tooltip>
-              <PopoverContent
-                align="start"
-                side="top"
-                className="w-36 p-1"
-              >
+              <PopoverContent align="start" side="top" className="w-36 p-1">
                 {PLAY_MODE_CYCLE.map((mode) => {
                   const cfg = PLAY_MODE_CONFIG[mode]
                   const Icon = cfg.icon
@@ -181,8 +188,8 @@ export const PlayerControls = memo(function PlayerControls({
                       onClick={() => handleSelectMode(mode)}
                       className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors ${
                         isActive
-                          ? 'bg-white/15 text-white'
-                          : 'text-white/70 hover:bg-white/10 hover:text-white'
+                          ? 'bg-accent text-accent-foreground'
+                          : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
                       }`}
                     >
                       <Icon className="size-4" />
@@ -202,7 +209,7 @@ export const PlayerControls = memo(function PlayerControls({
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-9 w-9 text-white/70 hover:bg-white/10"
+                    className="h-9 w-9 text-stage/70 hover:bg-stage/10 hover:text-stage"
                     disabled={disabled || skipCooldown}
                     onClick={() => handleSkip('prev')}
                     aria-label="上一首"
@@ -220,7 +227,7 @@ export const PlayerControls = memo(function PlayerControls({
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-14 w-14 rounded-full bg-white/20 text-white/90 hover:bg-white/30 hover:text-white"
+                    className="h-14 w-14 rounded-full bg-stage/20 text-stage/90 hover:bg-stage/30 hover:text-stage"
                     disabled={disabled || playCooldown}
                     onClick={handlePlayPause}
                     aria-label={isPlaying ? '暂停' : '播放'}
@@ -242,7 +249,7 @@ export const PlayerControls = memo(function PlayerControls({
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-9 w-9 text-white/70 hover:bg-white/10"
+                    className="h-9 w-9 text-stage/70 hover:bg-stage/10 hover:text-stage"
                     disabled={disabled || skipCooldown}
                     onClick={() => handleSkip('next')}
                     aria-label="下一首"
@@ -263,7 +270,7 @@ export const PlayerControls = memo(function PlayerControls({
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="relative h-9 w-9 text-white/70 hover:bg-white/10"
+                    className="relative h-9 w-9 text-stage/70 hover:bg-stage/10 hover:text-stage"
                     onClick={onOpenHistory}
                     aria-label="点歌历史"
                   >
@@ -280,13 +287,13 @@ export const PlayerControls = memo(function PlayerControls({
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="relative h-9 w-9 text-white/70 hover:bg-white/10"
+                    className="relative h-9 w-9 text-stage/70 hover:bg-stage/10 hover:text-stage"
                     onClick={onOpenQueue}
                     aria-label="播放列表"
                   >
                     <ListMusic className="size-5" />
                     {queueLength > 0 && (
-                      <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-white/90 px-1 text-[10px] font-semibold leading-none text-black">
+                      <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-stage px-1 text-[10px] font-semibold leading-none text-[color:var(--stage-inverse)]">
                         {queueLength > 99 ? '99+' : queueLength}
                       </span>
                     )}

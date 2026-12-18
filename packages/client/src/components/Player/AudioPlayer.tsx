@@ -1,20 +1,15 @@
 import { useContainerPortrait } from '@/hooks/useContainerPortrait'
 import { useCoverWidth } from '@/hooks/useCoverWidth'
 import { useVote } from '@/hooks/useVote'
-import { cn, getTrackCoverUrl } from '@/lib/utils'
-import { usePlayerStore } from '@/stores/playerStore'
-import { useSettingsStore } from '@/stores/settingsStore'
+import { cn } from '@/lib/utils'
 
-import { BackgroundRender } from '@applemusic-like-lyrics/react'
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { VoteBanner } from '../Vote/VoteBanner'
 import { LyricDisplay } from './LyricDisplay'
 import { NowPlaying } from './NowPlaying'
 import { PlayerControls } from './PlayerControls'
 import { SongInfoBar } from './SongInfoBar'
-
-const FULL_SIZE_STYLE = { width: '100%', height: '100%' } as const
 
 interface AudioPlayerProps {
   onSeek: (time: number) => void
@@ -25,19 +20,8 @@ interface AudioPlayerProps {
 }
 
 export function AudioPlayer({ onSeek, onOpenChat, onOpenQueue, onOpenHistory, chatUnreadCount }: AudioPlayerProps) {
-  const currentTrack = usePlayerStore((s) => s.currentTrack)
   const { activeVote, castVote, startVote, forceApprove, forceReject, dismissVote } = useVote()
-  const bgFps = useSettingsStore((s) => s.bgFps)
-  const bgFlowSpeed = useSettingsStore((s) => s.bgFlowSpeed)
-  const bgRenderScale = useSettingsStore((s) => s.bgRenderScale)
-  const pureBlackBackground = useSettingsStore((s) => s.pureBlackBackground)
   const { ref: playerRef, isPortrait } = useContainerPortrait()
-
-  // 封面 URL 代理：由 getTrackCoverUrl 统一改为同源代理（见 lib/utils.ts），
-  // 这里直接复用其结果，避免再维护一份域名白名单。
-  const proxiedCover = useMemo(() => {
-    return currentTrack ? getTrackCoverUrl(currentTrack) : undefined
-  }, [currentTrack])
 
   // Mobile: toggle between cover view and lyric view
   const [lyricExpanded, setLyricExpanded] = useState(false)
@@ -63,21 +47,7 @@ export function AudioPlayer({ onSeek, onOpenChat, onOpenQueue, onOpenHistory, ch
   } as const
 
   return (
-    <div className={cn('relative flex h-full flex-col overflow-hidden', pureBlackBackground && 'bg-black')}>
-      {/* AMLL fluid dynamic background powered by pixi.js */}
-      {proxiedCover && !pureBlackBackground && (
-        <div className="pointer-events-none absolute inset-0 z-0 opacity-80 saturate-[1.3]">
-          <BackgroundRender
-            album={proxiedCover}
-            playing
-            fps={bgFps}
-            flowSpeed={bgFlowSpeed}
-            renderScale={bgRenderScale}
-            style={FULL_SIZE_STYLE}
-          />
-        </div>
-      )}
-
+    <div className="relative flex h-full flex-col overflow-hidden">
       {/* Content with padding */}
       <div className="relative z-10 h-full p-5 md:p-[5%] lg:p-[5%]">
         <div

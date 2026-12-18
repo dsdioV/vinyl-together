@@ -1,10 +1,11 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo, type CSSProperties } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { EVENTS, ERROR_CODE } from '@music-together/shared'
 import { motion } from 'motion/react'
 import { toast } from 'sonner'
 import { Loader2 } from 'lucide-react'
 import { InteractionGate } from '@/components/InteractionGate'
+import { BackgroundLayer } from '@/components/Appearance/BackgroundLayer'
 import { AudioPlayer } from '@/components/Player/AudioPlayer'
 import { ChatPanel } from '@/components/Chat/ChatPanel'
 import { RoomHeader } from '@/components/Room/RoomHeader'
@@ -30,9 +31,12 @@ import { useClockSync } from '@/hooks/useClockSync'
 import { useMusicRelay } from '@/hooks/useMusicRelay'
 import { useLocalAudioFileQueue } from '@/hooks/useLocalAudioFileQueue'
 import { useSnapshotRestore } from '@/hooks/useSnapshotRestore'
+import { useAlbumCoverUrl } from '@/hooks/useAlbumCoverUrl'
 import { consumePendingSnapshotRestore } from '@/lib/pendingSnapshotRestore'
 import { readLocalSnapshot } from '@/lib/defaultQueueArchive'
 import { storage } from '@/lib/storage'
+import { getActiveBackgroundImage, resolveStageAppearance } from '@/lib/appearance'
+import { useSettingsStore } from '@/stores/settingsStore'
 
 /** Invisible component that runs NTP clock-sync only while in a room. */
 function ClockSyncRunner() {
@@ -69,6 +73,24 @@ export default function RoomPage() {
     setChatOpen(!useChatStore.getState().isChatOpen)
   }, [setChatOpen])
   const isMobile = useIsMobile()
+  const albumCoverUrl = useAlbumCoverUrl()
+  const theme = useSettingsStore((s) => s.theme)
+  const backgroundMode = useSettingsStore((s) => s.backgroundMode)
+  const backgroundGradient = useSettingsStore((s) => s.backgroundGradient)
+  const backgroundColor = useSettingsStore((s) => s.backgroundColor)
+  const hasBackgroundImage = useSettingsStore((s) => getActiveBackgroundImage(s) !== '')
+  const stageAppearance = useMemo(
+    () =>
+      resolveStageAppearance({
+        themeId: theme,
+        mode: backgroundMode,
+        hasAlbumArt: Boolean(albumCoverUrl),
+        hasImage: hasBackgroundImage,
+        gradientId: backgroundGradient,
+        solidColor: backgroundColor,
+      }),
+    [theme, backgroundMode, albumCoverUrl, hasBackgroundImage, backgroundGradient, backgroundColor],
+  )
 
   // --- Pre-check state ---
   const [checking, setChecking] = useState(true)
@@ -316,6 +338,11 @@ export default function RoomPage() {
     setSettingsOpen(true)
   }, [])
 
+  const handleOpenAppearance = useCallback(() => {
+    setSettingsInitialTab('appearance')
+    setSettingsOpen(true)
+  }, [])
+
   const handleOpenSearch = useCallback((section?: SearchDialogSection) => {
     setSearchInitialSection(section)
     setSearchOpen(true)
@@ -382,16 +409,27 @@ export default function RoomPage() {
         exit={{ opacity: 0 }}
         transition={{ duration: 0.2 }}
       >
-        <div className="flex h-dvh flex-col bg-background">
+        <div
+          className="stage-surface relative isolate flex h-dvh flex-col overflow-hidden bg-background"
+          style={
+            {
+              '--stage-foreground': stageAppearance.color,
+              '--stage-inverse': stageAppearance.tone === 'light' ? '#0b0b0f' : '#ffffff',
+            } as CSSProperties
+          }
+          data-stage-tone={stageAppearance.tone}
+        >
+          <BackgroundLayer variant="stage" />
           <LocalAudioDropOverlay enabled={Boolean(room?.id && currentUser)} onFiles={handleDroppedLocalAudioFiles} />
           <RoomHeader
             onOpenSearch={handleOpenSearch}
             onOpenSettings={() => setSettingsOpen(true)}
+            onOpenAppearance={handleOpenAppearance}
             onOpenMembers={handleOpenMembers}
             onLeaveRoom={handleLeaveRoom}
           />
 
-          <div className="flex min-h-0 flex-1 overflow-hidden p-2 md:p-3 lg:p-4">
+          <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden p-2 md:p-3 lg:p-4">
             <div className="min-w-0 flex-1 overflow-hidden rounded-2xl">
               <AudioPlayer
                 onSeek={seek}
