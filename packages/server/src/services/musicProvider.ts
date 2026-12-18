@@ -2154,15 +2154,20 @@ export class MusicProvider {
     urlId: string,
     bitrate: number = 320,
     cookie?: string,
+    options?: { bypassCache?: boolean },
   ): Promise<StreamUrlResult> {
+    const bypassCache = Boolean(options?.bypassCache)
+
     // bandcamp 流 URL 带短时效 token，不读也不写缓存，每次播放实时解析
     if (source === 'bandcamp') {
       return this.getBandcampStreamUrlResult(urlId)
     }
 
-    // Skip cache when cookie is provided (VIP URLs are user-specific)
-    if (!cookie) {
-      const cacheKey = `${source}:${urlId}:${bitrate}`
+    const cacheKey = `${source}:${urlId}:${bitrate}`
+    if (bypassCache) {
+      this.streamUrlCache.delete(cacheKey)
+    } else if (!cookie) {
+      // Skip cache when cookie is provided (VIP URLs are user-specific)
       const cached = this.streamUrlCache.get(cacheKey)
       if (cached) {
         logger.info(`Stream URL cache hit: ${source}/${urlId}`)
@@ -2213,10 +2218,14 @@ export class MusicProvider {
     // 「跨 IP 使用他人 URL」的问题。
     if (source === 'youtube') {
       const ytCacheKey = 'youtube:' + urlId + ':' + bitrate
-      const ytCached = this.streamUrlCache.get(ytCacheKey)
-      if (ytCached) {
-        logger.info('Stream URL cache hit: youtube/' + urlId)
-        return { url: ytCached }
+      if (bypassCache) {
+        this.streamUrlCache.delete(ytCacheKey)
+      } else {
+        const ytCached = this.streamUrlCache.get(ytCacheKey)
+        if (ytCached) {
+          logger.info('Stream URL cache hit: youtube/' + urlId)
+          return { url: ytCached }
+        }
       }
       const ytResult = await youtube.resolveAudioStream(urlId, bitrate)
       if (ytResult.url) this.streamUrlCache.set(ytCacheKey, ytResult.url)

@@ -52,7 +52,17 @@ const RELATIVE_URL_SOURCES: ReadonlySet<Track['source']> = new Set([
  * Phase 1: Reuse the single unlocked `<audio>` node with volume=0 (silent)
  * Phase 2: loadedmetadata → seek to target → fade-in unmute (or immediate unmute in background)
  */
-export function useHowl(onTrackEnd: () => void) {
+export function useHowl(
+  onTrackEnd: () => void,
+  options?: {
+    /** Called when local stall recovery starts attempt #N (e.g. to request a fresh stream URL on attempt >= 2). */
+    onStallReload?: (attempt: number) => void
+  },
+) {
+  const onStallReloadRef = useRef(options?.onStallReload)
+  useEffect(() => {
+    onStallReloadRef.current = options?.onStallReload
+  }, [options?.onStallReload])
   const howlRef = useRef<AudioPlayerHandle | null>(null)
   const soundIdRef = useRef<number | undefined>(undefined)
   const animFrameRef = useRef<number>(0)
@@ -158,6 +168,7 @@ export function useHowl(onTrackEnd: () => void) {
                 toast.info('播放卡顿，正在重新加载…')
               }
               console.warn(`Playback stalled at ${seekVal.toFixed(1)}s, local reload #${decision.nextAttempts}`)
+              onStallReloadRef.current?.(decision.nextAttempts)
               preserveFallbackForTrackRef.current = params.track
               preserveStallAttemptsForTrackIdRef.current = params.track.id
               loadTrackRef.current?.(params.track, Math.max(0, seekVal), true)

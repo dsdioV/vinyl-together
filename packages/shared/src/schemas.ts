@@ -92,6 +92,12 @@ export const playerSyncSchema = z.object({
   hostServerTime: z.number().finite().positive().optional(),
 })
 
+export const playerSyncRequestSchema = z
+  .object({
+    refreshStream: z.boolean().optional(),
+  })
+  .optional()
+
 export const playerSetModeSchema = z.object({
   mode: z.enum(['sequential', 'loop-all', 'loop-one', 'shuffle']),
 })

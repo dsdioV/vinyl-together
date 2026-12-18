@@ -14,6 +14,7 @@ import {
   isPlaybackStartStalled,
   mayRetry,
   shouldExecuteScheduledImmediately,
+  shouldRequestStreamRefreshOnReconcile,
   LOCAL_PAUSED_STUCK_MS,
   RECONCILE_DEBOUNCE_MS,
   RECONCILE_INTERVAL_MS,
@@ -40,6 +41,7 @@ export function usePlayer() {
   // loaded by reconnect recovery — the subsequent PLAYER_PLAY from
   // syncPlaybackToSocket should be skipped to avoid a double-load.
   const recoveredTrackIdRef = useRef<string | null>(null)
+  const lyricFetchedTrackIdRef = useRef<string | null>(null)
 
   const next = useCallback(() => socket.emit(EVENTS.PLAYER_NEXT), [socket])
 
@@ -53,9 +55,6 @@ export function usePlayer() {
       socket.emit(EVENTS.PLAYER_NEXT)
     }
   }, [socket])
-
-  const { howlRef, soundIdRef, loadTrack, loadStateRef } = useHowl(autoNext)
-  const { fetchLyric } = useLyric()
 
   // -------------------------------------------------------------------------
   // 播放对账（playback reconciliation）
@@ -72,16 +71,51 @@ export function usePlayer() {
     attempt: 0,
     lastAttemptAt: 0,
     lastSyncRequestAt: 0,
+    lastRefreshRequestAt: 0,
   })
 
-  /** 向服务端要一次权威状态（同步响应会带回当前曲目 + 位置），用于漏收事件后的自愈 */
-  const requestAuthoritativeSync = useCallback(() => {
-    const st = reconcileRef.current
-    const now = Date.now()
-    if (now - st.lastSyncRequestAt < RECONCILE_INTERVAL_MS) return
-    st.lastSyncRequestAt = now
-    socket.emit(EVENTS.PLAYER_SYNC_REQUEST)
-  }, [socket])
+  /** 向服务端要一次权威状态（可选要求刷新直链），用于漏收事件或流链接失效后的自愈 */
+  const requestAuthoritativeSync = useCallback(
+    (refreshStream = false): boolean => {
+      const st = reconcileRef.current
+      const now = Date.now()
+      if (refreshStream) {
+        if (now - st.lastRefreshRequestAt < 5_000) return false
+        st.lastRefreshRequestAt = now
+        st.lastSyncRequestAt = now
+        socket.emit(EVENTS.PLAYER_SYNC_REQUEST, { refreshStream: true })
+        return true
+      }
+      if (now - st.lastSyncRequestAt < RECONCILE_INTERVAL_MS) return false
+      st.lastSyncRequestAt = now
+      socket.emit(EVENTS.PLAYER_SYNC_REQUEST)
+      return true
+    },
+    [socket],
+  )
+
+  const handleStallReload = useCallback(
+    (attempt: number) => {
+      if (shouldRequestStreamRefreshOnReconcile(attempt)) {
+        requestAuthoritativeSync(true)
+      }
+    },
+    [requestAuthoritativeSync],
+  )
+
+  const { howlRef, soundIdRef, loadTrack, loadStateRef } = useHowl(autoNext, {
+    onStallReload: handleStallReload,
+  })
+  const { fetchLyric } = useLyric()
+
+  const fetchLyricIfNeeded = useCallback(
+    (track: Track) => {
+      if (lyricFetchedTrackIdRef.current === track.id) return
+      lyricFetchedTrackIdRef.current = track.id
+      fetchLyric(track)
+    },
+    [fetchLyric],
+  )
 
   /** 按房间状态（权威曲目 + 估算位置）重载本地播放器 */
   const loadFromRoomState = useCallback(
@@ -97,9 +131,9 @@ export function usePlayer() {
       // 标记为已恢复：紧随其后的 PLAYER_PLAY 不再重复加载
       recoveredTrackIdRef.current = track.id
       loadTrack(track, position, shouldPlay)
-      fetchLyric(track)
+      fetchLyricIfNeeded(track)
     },
-    [fetchLyric, loadTrack],
+    [fetchLyricIfNeeded, loadTrack],
   )
 
   /** 同步响应带回的权威曲目/状态与本地不一致时，以服务端为准重载 */
@@ -135,9 +169,11 @@ export function usePlayer() {
       if (!mayRetry(st.lastAttemptAt, st.attempt, now)) return
       st.attempt += 1
       st.lastAttemptAt = now
-      // 先要一次权威状态（顺带修复 store 里可能也已过期的曲目），再按当前状态重载
-      requestAuthoritativeSync()
-      loadFromRoomState()
+      const wantRefresh = shouldRequestStreamRefreshOnReconcile(st.attempt)
+      const emitted = requestAuthoritativeSync(wantRefresh)
+      if (!wantRefresh || !emitted) {
+        loadFromRoomState()
+      }
     }
 
     const tick = () => {
@@ -213,6 +249,7 @@ export function usePlayer() {
     const onDisconnect = () => {
       loadingRef.current = null
       recoveredTrackIdRef.current = null
+      lyricFetchedTrackIdRef.current = null
     }
     socket.on('disconnect', onDisconnect)
     return () => {
@@ -282,12 +319,12 @@ export function usePlayer() {
         }
         if (shouldExecuteScheduledImmediately(executeDelay, document.visibilityState)) {
           loadTrack(data.track, ct, data.playState.isPlaying)
-          fetchLyric(data.track)
+          fetchLyricIfNeeded(data.track)
         } else {
           playTimerRef.current = setTimeout(() => {
             playTimerRef.current = null
             loadTrack(data.track, ct, data.playState.isPlaying)
-            fetchLyric(data.track)
+            fetchLyricIfNeeded(data.track)
           }, executeDelay)
         }
         return
@@ -306,12 +343,12 @@ export function usePlayer() {
         }
         if (shouldExecuteScheduledImmediately(delay, document.visibilityState)) {
           loadTrack(data.track, 0, data.playState.isPlaying)
-          fetchLyric(data.track)
+          fetchLyricIfNeeded(data.track)
         } else {
           playTimerRef.current = setTimeout(() => {
             playTimerRef.current = null
             loadTrack(data.track, 0, data.playState.isPlaying)
-            fetchLyric(data.track)
+            fetchLyricIfNeeded(data.track)
           }, delay)
         }
       } else {
@@ -323,7 +360,7 @@ export function usePlayer() {
         const adjustedTime = ct + elapsed
 
         loadTrack(data.track, adjustedTime, data.playState.isPlaying)
-        fetchLyric(data.track)
+        fetchLyricIfNeeded(data.track)
       }
     }
 
@@ -336,7 +373,7 @@ export function usePlayer() {
         playTimerRef.current = null
       }
     }
-  }, [socket, loadTrack, fetchLyric])
+  }, [socket, loadTrack, fetchLyricIfNeeded])
 
   // Recovery: auto-sync player state from room state when desync is detected
   // (e.g. after HMR resets stores, or reconnection where PLAYER_PLAY was missed)
@@ -359,6 +396,7 @@ export function usePlayer() {
       // Server has cleared the track (queue empty / cleared) — reset client
       if (!roomTrack && playerTrack) {
         hasRecovered = true
+        lyricFetchedTrackIdRef.current = null
         if (howlRef.current) {
           try {
             howlRef.current.unload()
@@ -393,7 +431,7 @@ export function usePlayer() {
         const elapsed = ps.isPlaying ? (getServerTime() - ps.serverTimestamp) / 1000 : 0
         recoveredTrackIdRef.current = roomTrack.id
         loadTrack(roomTrack, ps.currentTime + Math.max(0, elapsed), ps.isPlaying)
-        fetchLyric(roomTrack)
+        fetchLyricIfNeeded(roomTrack)
       }
     }
 
@@ -405,7 +443,7 @@ export function usePlayer() {
     return unsubscribe
     // `socket` intentionally excluded — effect subscribes to roomStore, not socket directly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadTrack, fetchLyric])
+  }, [loadTrack, fetchLyricIfNeeded])
 
   // -----------------------------------------------------------------------
   // Controls — emit to server only.  Server broadcasts ScheduledPlayState

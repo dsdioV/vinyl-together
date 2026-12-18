@@ -7,6 +7,8 @@ import {
   mayRetry,
   retryDelayForAttempt,
   shouldExecuteScheduledImmediately,
+  shouldReloadOnRefreshedStream,
+  shouldRequestStreamRefreshOnReconcile,
   INITIAL_LOAD_TIMEOUT_MS,
   RECONCILE_RETRY_DELAYS_MS,
   type LoadProgress,
@@ -123,5 +125,22 @@ describe('shouldExecuteScheduledImmediately', () => {
   it('延迟 <= 0 时无论前后台都立即执行', () => {
     expect(shouldExecuteScheduledImmediately(0, 'visible')).toBe(true)
     expect(shouldExecuteScheduledImmediately(-50, 'visible')).toBe(true)
+  })
+})
+
+describe('stream refresh helpers', () => {
+  it('同曲目下服务端返回新的 streamUrl 时判定需要重载', () => {
+    const oldTrack = { id: 't1', streamUrl: 'https://cdn/old.mp3' }
+    const freshTrack = { id: 't1', streamUrl: 'https://cdn/fresh.mp3' }
+    expect(shouldReloadOnRefreshedStream(oldTrack, freshTrack)).toBe(true)
+    expect(shouldReloadOnRefreshedStream(oldTrack, oldTrack)).toBe(false)
+    expect(shouldReloadOnRefreshedStream(oldTrack, { id: 't2', streamUrl: 'https://cdn/fresh.mp3' })).toBe(false)
+    expect(shouldReloadOnRefreshedStream(oldTrack, { id: 't1', streamUrl: '' })).toBe(false)
+  })
+
+  it('第 1 次对账先本地重试，第 2 次起请求服务端刷新音频链接', () => {
+    expect(shouldRequestStreamRefreshOnReconcile(1)).toBe(false)
+    expect(shouldRequestStreamRefreshOnReconcile(2)).toBe(true)
+    expect(shouldRequestStreamRefreshOnReconcile(3)).toBe(true)
   })
 })

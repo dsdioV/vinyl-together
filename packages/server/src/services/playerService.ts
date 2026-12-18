@@ -697,9 +697,91 @@ function prefetchNextTrack(roomId: string): void {
 }
 
 
+const STREAM_REFRESH_COOLDOWN_MS = 10_000
+const RESUME_REFRESH_PAUSED_THRESHOLD_MS = 120_000
+const STREAM_REFRESH_BUDGET_MS = 8_000
+
+const REFRESHABLE_DIRECT_STREAM_SOURCES: ReadonlySet<Track['source']> = new Set([
+  'netease',
+  'tencent',
+  'kugou',
+  'bandcamp',
+])
+
+const streamRefreshCooldown = new Map<string, number>()
+
+/**
+ * 为当前在线直连曲目向源平台重新申请一条新的 streamUrl（绕过 streamUrlCache），
+ * 用于修复移动网络/CDN 中途断流或链接过期后「点恢复或重连仍在死循环旧链接」的问题。
+ * 按房间做 10s 冷却，防止多听众同时对账或连续点击打爆上游接口。
+ */
+export async function refreshCurrentTrackStreamUrl(
+  roomId: string,
+  options?: { force?: boolean },
+): Promise<Track | null> {
+  const room = roomRepo.get(roomId)
+  const expectedTrack = room?.currentTrack
+  if (!room || !expectedTrack || !expectedTrack.urlId) return null
+  if (!REFRESHABLE_DIRECT_STREAM_SOURCES.has(expectedTrack.source)) return null
+
+  const now = Date.now()
+  const cooldownUntil = streamRefreshCooldown.get(roomId) ?? 0
+  if (!options?.force && now < cooldownUntil) return null
+  streamRefreshCooldown.set(roomId, now + STREAM_REFRESH_COOLDOWN_MS)
+
+  const onlineSource = expectedTrack.source as MusicSource
+  const cookie = authService.getAnyCookie(onlineSource, roomId)
+  const budget = createTimeoutBudget(STREAM_REFRESH_BUDGET_MS)
+
+  try {
+    const outcome = await raceBudget(
+      budget,
+      musicProvider.getStreamUrlResult(onlineSource, expectedTrack.urlId, room.audioQuality, cookie ?? undefined, {
+        bypassCache: true,
+      }),
+    )
+    if (!outcome.ok || !outcome.value.url) {
+      logger.warn(`refreshCurrentTrackStreamUrl: unable to refresh "${expectedTrack.title}"`, { roomId })
+      return null
+    }
+
+    // 防止等待期间房主已经切歌/清空房间，旧响应不能覆盖新曲目
+    if (roomRepo.get(roomId) !== room || room.currentTrack !== expectedTrack) {
+      return null
+    }
+
+    const freshUrl = outcome.value.url
+    let fallbackStreamUrl = outcome.value.backupUrl ?? expectedTrack.fallbackStreamUrl
+    if (onlineSource === 'bandcamp') {
+      const proxyParams = new URLSearchParams({ id: freshUrl, bitrate: String(room.audioQuality) })
+      fallbackStreamUrl = `/api/music/bandcamp/stream?${proxyParams.toString()}`
+    }
+
+    const updated: Track = {
+      ...expectedTrack,
+      streamUrl: freshUrl,
+      ...(fallbackStreamUrl ? { fallbackStreamUrl } : {}),
+    }
+    room.currentTrack = updated
+    const queueIndex = room.queue.findIndex((t) => t.id === updated.id)
+    if (queueIndex >= 0) room.queue[queueIndex] = updated
+    notifyRoomStateDirty()
+    logger.info(`Refreshed stream URL for "${updated.title}" in room ${roomId}`, { roomId })
+    return updated
+  } catch (err) {
+    logger.warn(`refreshCurrentTrackStreamUrl failed for "${expectedTrack.title}"`, {
+      roomId,
+      error: String(err).slice(0, 150),
+    })
+    return null
+  }
+}
+
 export async function resumeTrack(io: TypedServer, roomId: string, _initiatorSocket?: TypedSocket): Promise<void> {
   const room = roomRepo.get(roomId)
   if (!room || !room.currentTrack) return
+
+  let refreshedTrack: Track | undefined
 
   if (room.currentTrack.source === 'local') {
     const expectedTrack = room.currentTrack
@@ -715,12 +797,13 @@ export async function resumeTrack(io: TypedServer, roomId: string, _initiatorSoc
       return
     }
     room.currentTrack = refreshed
+    refreshedTrack = refreshed
     const queueIndex = room.queue.findIndex((track) => track.id === refreshed.id)
     if (queueIndex >= 0) room.queue[queueIndex] = refreshed
   }
 
   // If the current track has no streamUrl, re-resolve it instead of just
-  // flipping isPlaying (the client has no Howl instance and would silently
+  // flipping isPlaying (the client has no player instance and would silently
   // ignore the RESUME event).  This can happen after long uptime when a
   // previously resolved URL expired or after a server restart where ephemeral
   // stream URLs were stripped from the persisted snapshot.
@@ -736,16 +819,44 @@ export async function resumeTrack(io: TypedServer, roomId: string, _initiatorSoc
     return
   }
 
+  const wasAlreadyPlaying = room.playState.isPlaying
+  const pausedLongEnough =
+    !wasAlreadyPlaying && Date.now() - room.playState.serverTimestamp >= RESUME_REFRESH_PAUSED_THRESHOLD_MS
+
+  // 在线直连音源：房间本来就在播放却又被点「恢复」（说明听众卡死了），或暂停超过 2 分钟
+  // 链接可能已过期时，顺手换一条新链接下发，避免客户端只能靠「上一首→下一首」解死锁。
+  if (room.currentTrack.source !== 'local' && (wasAlreadyPlaying || pausedLongEnough)) {
+    const expectedTrack = room.currentTrack
+    const expectedPlayState = room.playState
+    const refreshed = await refreshCurrentTrackStreamUrl(roomId)
+    if (
+      roomRepo.get(roomId) !== room ||
+      room.playState !== expectedPlayState ||
+      (room.currentTrack !== expectedTrack && room.currentTrack !== refreshed)
+    ) {
+      return
+    }
+    if (refreshed) {
+      refreshedTrack = refreshed
+    }
+  }
+
+  const livePosition = wasAlreadyPlaying ? estimateCurrentTime(roomId) : room.playState.currentTime
   const scheduleTime = getScheduleTime(roomId)
   room.restoredPaused = false
-  room.playState = { ...room.playState, isPlaying: true, serverTimestamp: scheduleTime }
+  room.playState = {
+    ...room.playState,
+    currentTime: livePosition,
+    isPlaying: true,
+    serverTimestamp: scheduleTime,
+  }
   notifyRoomStateDirty()
   // All clients (including initiator) must execute at the same scheduled moment
   io.to(roomId).emit(EVENTS.PLAYER_RESUME, {
     playState: scheduled(room.playState, roomId, scheduleTime),
-    // Each client decides whether its currently loaded signed URL will remain
-    // valid for the rest of the recording. Only stale clients reload.
-    track: room.currentTrack.source === 'local' ? room.currentTrack : undefined,
+    // Local tracks always carry a freshly signed URL; online tracks carry one
+    // when we explicitly refreshed a potentially stale/broken CDN URL above.
+    track: refreshedTrack,
   })
 }
 
@@ -1173,6 +1284,7 @@ export function cleanupRoom(roomId: string): void {
   conductorRejectCount.delete(roomId)
   playMutexes.delete(roomId)
   roomLockBudgets.delete(roomId)
+  streamRefreshCooldown.delete(roomId)
 }
 
 /**

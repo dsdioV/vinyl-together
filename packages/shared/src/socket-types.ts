@@ -180,7 +180,7 @@ export interface ClientToServerEvents {
   [EVENTS.PLAYER_NEXT]: () => void
   [EVENTS.PLAYER_PREV]: () => void
   [EVENTS.PLAYER_SYNC]: (data: { currentTime: number; hostServerTime?: number }) => void
-  [EVENTS.PLAYER_SYNC_REQUEST]: () => void
+  [EVENTS.PLAYER_SYNC_REQUEST]: (data?: { refreshStream?: boolean }) => void
   [EVENTS.PLAYER_SET_MODE]: (data: { mode: PlayMode }) => void
 
   [EVENTS.QUEUE_ADD]: (data: { track: QueueTrackInput }) => void

@@ -5,6 +5,7 @@ import {
   playerPlaySchema,
   playerSeekSchema,
   playerSetModeSchema,
+  playerSyncRequestSchema,
   playerSyncSchema,
 } from '@music-together/shared'
 import type { TypedServer, TypedSocket } from '../middleware/types.js'
@@ -176,19 +177,27 @@ export function registerPlayerController(io: TypedServer, socket: TypedSocket) {
     }
   })
 
-  socket.on(EVENTS.PLAYER_SYNC_REQUEST, () => {
+  socket.on(EVENTS.PLAYER_SYNC_REQUEST, async (raw) => {
     try {
       const mapping = roomRepo.getSocketMapping(socket.id)
       if (!mapping) return
       const room = roomRepo.get(mapping.roomId)
       if (!room) return
 
+      const parsed = playerSyncRequestSchema.safeParse(raw)
+      if (parsed.success && parsed.data?.refreshStream && room.currentTrack) {
+        await playerService.refreshCurrentTrackStreamUrl(mapping.roomId)
+      }
+
+      const latestRoom = roomRepo.get(mapping.roomId)
+      if (!latestRoom) return
+
       socket.emit(EVENTS.PLAYER_SYNC_RESPONSE, {
         currentTime: estimateCurrentTime(mapping.roomId),
-        isPlaying: room.playState.isPlaying,
+        isPlaying: latestRoom.playState.isPlaying,
         serverTimestamp: Date.now(),
         // 客户端用它对账：弱网/后台冻结时可能漏收 PLAYER_PLAY，只靠位置校正无法发现"曲目错了"
-        track: room.currentTrack,
+        track: latestRoom.currentTrack,
       })
     } catch (err) {
       logger.error('PLAYER_SYNC_REQUEST handler error', err, {

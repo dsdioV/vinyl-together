@@ -116,3 +116,20 @@ export function shouldExecuteScheduledImmediately(
 ): boolean {
   return delayMs <= 0 || visibilityState === 'hidden'
 }
+
+/**
+ * 同曲目下，服务端返回了一条新的非空 streamUrl（说明旧 CDN 链接已刷新）。
+ * 客户端此时应重载新链接，而不是继续复用卡死的旧链接。
+ */
+export function shouldReloadOnRefreshedStream(
+  loadedTrack: { id: string; streamUrl?: string } | null,
+  incomingTrack: { id: string; streamUrl?: string } | null,
+): boolean {
+  if (!loadedTrack || !incomingTrack?.streamUrl) return false
+  return loadedTrack.id === incomingTrack.id && loadedTrack.streamUrl !== incomingTrack.streamUrl
+}
+
+/** 对账/卡顿恢复第 1 次先本地重试，第 2 次起向服务端申请刷新音频链接 */
+export function shouldRequestStreamRefreshOnReconcile(attempt: number): boolean {
+  return attempt >= 2
+}

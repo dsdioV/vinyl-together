@@ -17,7 +17,10 @@ import { EVENTS } from '@music-together/shared'
 import { useEffect, useRef, type RefObject } from 'react'
 import { shouldReloadLocalAudioOnResume } from '@/lib/localAudioPlayback'
 import type { AudioPlayerHandle } from '@/lib/persistentAudio'
-import { shouldExecuteScheduledImmediately } from '@/lib/playbackReconcile'
+import {
+  shouldExecuteScheduledImmediately,
+  shouldReloadOnRefreshedStream,
+} from '@/lib/playbackReconcile'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -154,15 +157,17 @@ export function usePlayerSync(
       const delay = scheduleDelay(data.playState.serverTimeToExecute)
 
       runScheduled(delay, () => {
+        const playerNow = usePlayerStore.getState()
         if (
           data.track &&
           (!howlRef.current ||
             shouldReloadLocalAudioOnResume(
-              usePlayerStore.getState().currentTrack,
+              playerNow.currentTrack,
               data.track,
               data.playState.currentTime,
               isCalibrated() ? getServerTime() : data.playState.serverTimeToExecute,
-            ))
+            ) ||
+            shouldReloadOnRefreshedStream(playerNow.currentTrack, data.track))
         ) {
           largeDriftCountRef.current = 0
           trackStartTimeRef.current = Date.now()
@@ -178,20 +183,20 @@ export function usePlayerSync(
           })
           return
         }
-        // 本地播放器不可用时不要对死元素 play()（弱网下媒体请求挂起就是这样：
-        // howl 存在但永远没加载成功，play() 毫无反应，用户只能刷新）。
-        // 改为请服务端重新下发 PLAYER_PLAY，让客户端按权威状态重建播放器。
-        const playerNow = usePlayerStore.getState()
+        // 本地播放器不可用时不要对死元素 play()（弱网挂起或流播到一半断开都属于此列：
+        // 音频元素仍在但已无法继续播放，直接 play() 毫无反应，用户只能切歌或刷新）。
+        // 改为向服务端请求权威状态并刷新直链，由同步响应驱动客户端重建播放器。
         const roomTrackId = useRoomStore.getState().room?.currentTrack?.id ?? null
         const localUnusable =
           !howlRef.current ||
+          !howlRef.current.isUsable() ||
           playerNow.duration <= 0 ||
           (roomTrackId !== null && playerNow.currentTrack?.id !== roomTrackId)
         if (localUnusable) {
-          // 请求一次权威状态：同步响应会带回曲目与位置，客户端据此重建播放器。
+          // 请求一次权威状态：同步响应会带回刷新后的曲目直链与位置，客户端据此重建播放器。
           // （直接 emit PLAYER_PLAY 对普通成员会变成一次投票，且服务端已在播放时并不会改变什么。）
-          console.warn('onResume: local player unusable, requesting authoritative sync')
-          socket.emit(EVENTS.PLAYER_SYNC_REQUEST)
+          console.warn('onResume: local player unusable, requesting authoritative sync with stream refresh')
+          socket.emit(EVENTS.PLAYER_SYNC_REQUEST, { refreshStream: true })
           return
         }
         // localUnusable 已排除 null，这里显式收窄类型
@@ -249,9 +254,13 @@ export function usePlayerSync(
       // 时也要重建 —— 否则媒体请求挂起后永远停在"有曲目、没声音、按钮无效"。
       const playerState = usePlayerStore.getState()
       const playerTrackId = playerState.currentTrack?.id ?? null
-      const localUnusable = !howlRef.current || playerState.duration <= 0
-      if (data.track && (data.track.id !== playerTrackId || localUnusable)) {
+      const streamRefreshed = shouldReloadOnRefreshedStream(playerState.currentTrack, data.track)
+      const localUnusable = !howlRef.current || !howlRef.current.isUsable() || playerState.duration <= 0
+      if (data.track && (data.track.id !== playerTrackId || localUnusable || streamRefreshed)) {
         console.warn('Playback desync detected via sync response, reloading authoritative track:', data.track.title)
+        largeDriftCountRef.current = 0
+        trackStartTimeRef.current = Date.now()
+        noSyncUntilRef.current = Date.now() + SYNC_INITIAL_WINDOW_MS
         onSyncTrack?.({
           track: data.track,
           currentTime: data.currentTime,
