@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo, type CSSProperties } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { EVENTS, ERROR_CODE } from '@music-together/shared'
+import { EVENTS, ERROR_CODE, type MusicSource } from '@music-together/shared'
 import { motion } from 'motion/react'
 import { toast } from 'sonner'
 import { Loader2 } from 'lucide-react'
@@ -25,6 +25,7 @@ import { useQueue } from '@/hooks/useQueue'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useRoomStore } from '@/stores/roomStore'
 import { useChatStore } from '@/stores/chatStore'
+import { useAuthNoticeStore } from '@/stores/authNoticeStore'
 import { useSocketContext } from '@/providers/socketContext'
 import { AbilityProvider } from '@/providers/AbilityProvider'
 import { useClockSync } from '@/hooks/useClockSync'
@@ -108,7 +109,26 @@ export default function RoomPage() {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab | undefined>(undefined)
+  const [settingsInitialPlatform, setSettingsInitialPlatform] = useState<MusicSource | undefined>(undefined)
   const enqueueLocalAudioFiles = useLocalAudioFileQueue()
+
+  // 响应账号过期轻提示中的「去重新登录」按钮，直接跳到设置 → 账号并定位对应平台
+  useEffect(() => {
+    const openFromTarget = (target: ReturnType<typeof useAuthNoticeStore.getState>['pendingSettingsTarget']) => {
+      if (!target) return
+      useAuthNoticeStore.getState().consumeSettingsTarget()
+      setSettingsInitialTab(target.tab)
+      setSettingsInitialPlatform(target.platform)
+      setSettingsOpen(true)
+    }
+
+    const unsubscribe = useAuthNoticeStore.subscribe((state, prev) => {
+      if (state.pendingSettingsTarget && state.pendingSettingsTarget.nonce !== prev.pendingSettingsTarget?.nonce) {
+        openFromTarget(state.pendingSettingsTarget)
+      }
+    })
+    return unsubscribe
+  }, [])
 
   // Fallback password dialog state (edge case: password changed after pre-check)
   const [passwordNeeded, setPasswordNeeded] = useState(false)
@@ -485,11 +505,15 @@ export default function RoomPage() {
             open={settingsOpen}
             onOpenChange={(open) => {
               setSettingsOpen(open)
-              if (!open) setSettingsInitialTab(undefined)
+              if (!open) {
+                setSettingsInitialTab(undefined)
+                setSettingsInitialPlatform(undefined)
+              }
             }}
             onUpdateSettings={updateSettings}
             onSetUserRole={setUserRole}
             initialTab={settingsInitialTab}
+            initialPlatform={settingsInitialPlatform}
           />
         </div>
 

@@ -10,6 +10,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { getMedianRTT } from '@/lib/clockSync'
+import { PLATFORM_LABELS } from '@/lib/platform'
+import { useAuthNoticeStore } from '@/stores/authNoticeStore'
 import { useRoomStore } from '@/stores/roomStore'
 import { getActiveLocalAudioTaskCount, useLocalAudioStore } from '@/stores/localAudioStore'
 import { isLocalAudioTerminal, localAudioStatusProgress } from '@/lib/localAudioProtocol'
@@ -36,6 +38,11 @@ export function RoomHeader({
   const roomName = useRoomStore((s) => s.room?.name)
   const roomId = useRoomStore((s) => s.room?.id)
   const userCount = useRoomStore((s) => s.room?.users.length ?? 0)
+  const expiredPlatforms = useAuthNoticeStore((s) => s.expiredPlatforms)
+  const hasExpiredAuth = expiredPlatforms.length > 0
+  const expiredAuthLabel = hasExpiredAuth
+    ? `${expiredPlatforms.map((p) => PLATFORM_LABELS[p] ?? p).join('、')}登录已过期`
+    : ''
   const localAudioTasks = useLocalAudioStore((state) => state.tasks)
   const activeUploadCount = getActiveLocalAudioTaskCount(localAudioTasks)
   const progressTask =
@@ -196,14 +203,17 @@ export function RoomHeader({
             <Button
               variant="ghost"
               size="icon"
-              className="hidden h-8 w-8 min-h-11 min-w-11 sm:flex sm:min-h-0 sm:min-w-0"
+              className="relative hidden h-8 w-8 min-h-11 min-w-11 sm:flex sm:min-h-0 sm:min-w-0"
               onClick={onOpenSettings}
-              aria-label="设置"
+              aria-label={hasExpiredAuth ? `设置，${expiredAuthLabel}` : '设置'}
             >
               <Settings className="h-4 w-4" />
+              {hasExpiredAuth && (
+                <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-background" />
+              )}
             </Button>
           </TooltipTrigger>
-          <TooltipContent>设置</TooltipContent>
+          <TooltipContent>{hasExpiredAuth ? `设置（${expiredAuthLabel}）` : '设置'}</TooltipContent>
         </Tooltip>
 
         <Tooltip>
@@ -227,10 +237,13 @@ export function RoomHeader({
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8 min-h-11 min-w-11 sm:hidden sm:min-h-0 sm:min-w-0"
-              aria-label="更多操作"
+              className="relative h-8 w-8 min-h-11 min-w-11 sm:hidden sm:min-h-0 sm:min-w-0"
+              aria-label={hasExpiredAuth ? `更多操作，${expiredAuthLabel}` : '更多操作'}
             >
               <Ellipsis className="h-4 w-4" />
+              {hasExpiredAuth && (
+                <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-background" />
+              )}
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
@@ -240,7 +253,8 @@ export function RoomHeader({
             </DropdownMenuItem>
             <DropdownMenuItem onClick={onOpenSettings}>
               <Settings className="mr-2 h-4 w-4" />
-              设置
+              <span className="flex-1">设置</span>
+              {hasExpiredAuth && <span className="ml-2 h-2 w-2 rounded-full bg-amber-500" />}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={copyRoomLink}>

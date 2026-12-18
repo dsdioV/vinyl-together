@@ -17,21 +17,34 @@ import { PlaylistSection } from './PlaylistSection'
 
 type ViewState = { type: 'list' } | { type: 'detail'; playlist: Playlist; source: MusicSource }
 
-export function PlatformHub() {
+interface PlatformHubProps {
+  initialPlatform?: MusicSource
+}
+
+export function PlatformHub({ initialPlatform }: PlatformHubProps = {}) {
   const auth = useAuth()
   const playlist = usePlaylist()
   const ability = useContext(AbilityContext)
   const defaultQueueSize = useRoomStore((s) => s.room?.defaultQueue.length ?? 0)
   const { preferredSettingsPlatform } = usePlatformAutoSwitch(auth.platformStatus, auth.myStatus)
 
-  const [activePlatform, setActivePlatform] = useState<MusicSource>('netease')
+  const [activePlatform, setActivePlatform] = useState<MusicSource>(initialPlatform ?? 'netease')
 
-  // Auto-switch settings platform based on VIP or login status
+  // External target (e.g. clicking "去重新登录" on an expiry toast) takes priority over auto-switch
+  const [prevInitial, setPrevInitial] = useState(initialPlatform)
+  if (initialPlatform !== prevInitial) {
+    setPrevInitial(initialPlatform)
+    if (initialPlatform && initialPlatform !== activePlatform) {
+      setActivePlatform(initialPlatform)
+    }
+  }
+
+  // Auto-switch settings platform based on VIP or login status (only when no explicit target was requested)
   // Adjusting state during render is preferred over useEffect for this pattern
   const [prevPreferred, setPrevPreferred] = useState(preferredSettingsPlatform)
   if (preferredSettingsPlatform !== prevPreferred) {
     setPrevPreferred(preferredSettingsPlatform)
-    if (preferredSettingsPlatform && preferredSettingsPlatform !== activePlatform) {
+    if (!initialPlatform && preferredSettingsPlatform && preferredSettingsPlatform !== activePlatform) {
       setActivePlatform(preferredSettingsPlatform)
     }
   }
@@ -159,11 +172,18 @@ export function PlatformHub() {
           className="overflow-hidden"
         >
           <TabsList className="grid w-full grid-cols-3">
-            {platforms.map((p) => (
-              <TabsTrigger key={p} value={p} className={PLATFORM_COLORS[p]}>
-                {PLATFORM_SHORT_LABELS[p]}
-              </TabsTrigger>
-            ))}
+            {platforms.map((p) => {
+              const myPlatform = getMyPlatformStatus(p, auth.myStatus)
+              const isExpired = !myPlatform?.loggedIn && Boolean(myPlatform?.expired)
+              return (
+                <TabsTrigger key={p} value={p} className={PLATFORM_COLORS[p]}>
+                  <span className="inline-flex items-center gap-1.5">
+                    {PLATFORM_SHORT_LABELS[p]}
+                    {isExpired && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-label="登录已过期" />}
+                  </span>
+                </TabsTrigger>
+              )
+            })}
           </TabsList>
 
           {platforms.map((p) => (

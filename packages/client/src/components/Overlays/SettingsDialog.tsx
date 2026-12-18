@@ -6,6 +6,8 @@ import {
 } from '@/components/ui/responsive-dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
+import { useAuthNoticeStore } from '@/stores/authNoticeStore'
+import type { MusicSource } from '@music-together/shared'
 import { KeyRound, Palette, Settings2, Type, Users, type LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 import { RoomSettingsSection } from './Settings/RoomSettingsSection'
@@ -30,6 +32,7 @@ interface SettingsDialogProps {
   }) => void
   onSetUserRole?: (userId: string, role: 'admin' | 'member') => void
   initialTab?: SettingsTab
+  initialPlatform?: MusicSource
 }
 
 // ---------------------------------------------------------------------------
@@ -40,11 +43,13 @@ function NavItem({
   icon: Icon,
   label,
   active,
+  hasAttention,
   onClick,
 }: {
   icon: LucideIcon
   label: string
   active: boolean
+  hasAttention?: boolean
   onClick: () => void
 }) {
   return (
@@ -58,7 +63,13 @@ function NavItem({
       )}
     >
       <Icon className="h-4 w-4" />
-      {label}
+      <span className="flex-1 text-left">{label}</span>
+      {hasAttention && (
+        <span
+          className="h-2 w-2 shrink-0 rounded-full bg-amber-500"
+          aria-label="有账号登录已过期"
+        />
+      )}
     </button>
   )
 }
@@ -85,8 +96,10 @@ export function SettingsDialog({
   onUpdateSettings,
   onSetUserRole,
   initialTab,
+  initialPlatform,
 }: SettingsDialogProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab ?? 'room')
+  const hasExpiredAccount = useAuthNoticeStore((s) => s.expiredPlatforms.length > 0)
 
   // When dialog opens with an initialTab, jump to it
   const [prevSync, setPrevSync] = useState<{ open: boolean; initialTab?: SettingsTab }>({
@@ -124,6 +137,9 @@ export function SettingsDialog({
                 >
                   <t.icon className="h-3.5 w-3.5" />
                   {t.label}
+                  {t.id === 'accounts' && hasExpiredAccount && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-label="有账号登录已过期" />
+                  )}
                 </button>
               ))}
             </nav>
@@ -134,7 +150,14 @@ export function SettingsDialog({
             <ResponsiveDialogTitle className="mb-4 px-3 text-lg font-semibold">设置</ResponsiveDialogTitle>
             <div className="space-y-1">
               {TABS.map((t) => (
-                <NavItem key={t.id} icon={t.icon} label={t.label} active={tab === t.id} onClick={() => setTab(t.id)} />
+                <NavItem
+                  key={t.id}
+                  icon={t.icon}
+                  label={t.label}
+                  active={tab === t.id}
+                  hasAttention={t.id === 'accounts' && hasExpiredAccount}
+                  onClick={() => setTab(t.id)}
+                />
               ))}
             </div>
           </nav>
@@ -142,7 +165,7 @@ export function SettingsDialog({
           {/* Content area — accounts tab uses its own scroll management for virtual list */}
           {tab === 'accounts' ? (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4 sm:p-6">
-              <PlatformHub />
+              <PlatformHub initialPlatform={initialPlatform} />
             </div>
           ) : (
             <ScrollArea className="min-h-0 min-w-0 flex-1">

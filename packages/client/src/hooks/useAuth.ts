@@ -1,8 +1,10 @@
 import { storage } from '@/lib/storage'
 import { useSocketContext } from '@/providers/socketContext'
+import { useAuthNoticeStore } from '@/stores/authNoticeStore'
 import type { MusicSource, MyPlatformAuth, PlatformAuthStatus } from '@music-together/shared'
 import { EVENTS } from '@music-together/shared'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 
 /**
  * Hook：管理平台认证 UI 状态
@@ -97,6 +99,8 @@ export function useAuth() {
   const logout = useCallback(
     (platform: MusicSource) => {
       storage.removeAuthCookie(platform)
+      useAuthNoticeStore.getState().clearExpired(platform)
+      toast.dismiss(`auth-expired-${platform}`)
       socket.emit(EVENTS.AUTH_LOGOUT, { platform })
     },
     [socket],
