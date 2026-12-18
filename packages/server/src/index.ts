@@ -81,6 +81,9 @@ if (fs.existsSync(indexHtml)) {
       setHeaders: (res, filePath) => {
         if (filePath.endsWith('index.html')) {
           res.setHeader('Cache-Control', 'no-cache, must-revalidate')
+        } else if (filePath.endsWith('.webmanifest')) {
+          res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8')
+          res.setHeader('Cache-Control', 'no-cache, must-revalidate')
         }
       },
     }),
