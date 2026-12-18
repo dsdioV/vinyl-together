@@ -12,13 +12,17 @@ import { toast } from 'sonner'
 import { resolveLocalAudioMediaUrl } from '@/lib/utils'
 import { getPersistentAudioEngine, type AudioPlayerHandle } from '@/lib/persistentAudio'
 import type { LoadProgress } from '@/lib/playbackReconcile'
+import {
+  STALL_RECOVERY_RESET_PROGRESS_S,
+  STALLED_TIMEOUT_MS,
+  createStallTracker,
+  decideStallRecovery,
+  evaluatePlaybackStall,
+  type StallTrackerState,
+} from '@/lib/playbackStall'
 
 /** Max wait (ms) for autoplay unlock recovery before giving up in foreground */
 const PLAY_ERROR_TIMEOUT_MS = 3000
-
-/** If playback reports playing() but currentTime doesn't advance for this
- *  many milliseconds, treat it as stalled (network drop mid-stream). */
-const STALLED_TIMEOUT_MS = 8000
 
 /** Delay between retries when onplay fails to fire after play().
  *  Retries continue until onplay fires or the track changes,
@@ -59,7 +63,13 @@ export function useHowl(onTrackEnd: () => void) {
   const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const unlockCleanupRef = useRef<(() => void) | null>(null)
   const lastTimeUpdateRef = useRef(0)
-  const stalledRef = useRef<{ lastSeek: number; since: number }>({ lastSeek: -1, since: 0 })
+  const stalledRef = useRef<StallTrackerState>(createStallTracker())
+  const stallRecoveryRef = useRef<{ trackId: string; attempts: number; recoveredAtSeek: number | null }>({
+    trackId: '',
+    attempts: 0,
+    recoveredAtSeek: null,
+  })
+  const preserveStallAttemptsForTrackIdRef = useRef<string | null>(null)
   const trackTitleRef = useRef<string>('')
   const retryRef = useRef(false)
   /** Whether the compatibility output has already been attempted for the current track. */
@@ -108,10 +118,10 @@ export function useHowl(onTrackEnd: () => void) {
     }
   }, [])
 
-  // Throttled time update loop with stalled detection
+  // Throttled time update loop with visibility-safe stalled detection
   const startTimeUpdate = useCallback(() => {
     cancelAnimationFrame(animFrameRef.current)
-    stalledRef.current = { lastSeek: -1, since: 0 }
+    stalledRef.current = createStallTracker()
     const update = () => {
       if (howlRef.current && howlRef.current.playing()) {
         const now = performance.now()
@@ -120,21 +130,44 @@ export function useHowl(onTrackEnd: () => void) {
           const seekVal = howlRef.current.seek()
           usePlayerStore.getState().setCurrentTime(seekVal)
 
-          // Stalled detection: if currentTime hasn't moved for STALLED_TIMEOUT_MS
-          // while playing() is true, the stream likely broke mid-playback.
-          const st = stalledRef.current
-          if (Math.abs(seekVal - st.lastSeek) < 0.05) {
-            if (st.since > 0 && now - st.since > STALLED_TIMEOUT_MS) {
-              console.warn('Playback stalled, skipping track')
-              toast.error('播放中断，已跳到下一首')
-              stalledRef.current = { lastSeek: -1, since: 0 }
-              onTrackEnd()
+          const recovery = stallRecoveryRef.current
+          if (
+            recovery.recoveredAtSeek !== null &&
+            seekVal - recovery.recoveredAtSeek >= STALL_RECOVERY_RESET_PROGRESS_S
+          ) {
+            recovery.attempts = 0
+            recovery.recoveredAtSeek = null
+          }
+
+          const isVisible = typeof document === 'undefined' || document.visibilityState === 'visible'
+          const evaluation = evaluatePlaybackStall(stalledRef.current, {
+            seek: seekVal,
+            now,
+            isVisible,
+            timeoutMs: STALLED_TIMEOUT_MS,
+          })
+          stalledRef.current = evaluation.nextState
+
+          if (evaluation.stalled) {
+            const decision = decideStallRecovery(recovery.attempts)
+            const params = lastLoadParamsRef.current
+            if (decision.action === 'reload' && params) {
+              recovery.attempts = decision.nextAttempts
+              recovery.recoveredAtSeek = seekVal
+              if (decision.nextAttempts === 1) {
+                toast.info('播放卡顿，正在重新加载…')
+              }
+              console.warn(`Playback stalled at ${seekVal.toFixed(1)}s, local reload #${decision.nextAttempts}`)
+              preserveFallbackForTrackRef.current = params.track
+              preserveStallAttemptsForTrackIdRef.current = params.track.id
+              loadTrackRef.current?.(params.track, Math.max(0, seekVal), true)
               return
             }
-            // still stalled but not timed out yet — keep since
-          } else {
-            // time moved — reset stalled tracker
-            stalledRef.current = { lastSeek: seekVal, since: now }
+
+            console.warn('Playback stalled after local recovery attempts, skipping track')
+            toast.error('播放中断，已跳到下一首')
+            onTrackEnd()
+            return
           }
         }
       }
@@ -160,6 +193,11 @@ export function useHowl(onTrackEnd: () => void) {
       const preserveFallback = preserveFallbackForTrackRef.current === track
       preserveFallbackForTrackRef.current = null
       if (!preserveFallback) fallbackAttemptedRef.current = false
+      const preserveStallAttempts = preserveStallAttemptsForTrackIdRef.current === track.id
+      preserveStallAttemptsForTrackIdRef.current = null
+      if (!preserveStallAttempts || stallRecoveryRef.current.trackId !== track.id) {
+        stallRecoveryRef.current = { trackId: track.id, attempts: 0, recoveredAtSeek: null }
+      }
       playStartedRef.current = false
       retryToastShownRef.current = false
       lastLoadParamsRef.current = { track, seekTo, autoPlay }
@@ -416,6 +454,18 @@ export function useHowl(onTrackEnd: () => void) {
       if (loadTrackRef.current === loadTrack) loadTrackRef.current = null
     }
   }, [loadTrack])
+
+  // Reset stall baseline whenever visibility changes so background/lock-screen
+  // duration while rAF is paused is never charged against STALLED_TIMEOUT_MS.
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      stalledRef.current = createStallTracker()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [])
 
   // Volume sync
   useEffect(() => {
