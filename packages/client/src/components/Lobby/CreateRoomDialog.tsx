@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Lock, Music, Loader2 } from 'lucide-react'
 import { LIMITS } from '@music-together/shared'
 import {
@@ -49,7 +49,9 @@ export function CreateRoomDialog({
   const [autoFillDefaultQueue, setAutoFillDefaultQueue] = useState(false)
 
   // Sync nickname from defaultNickname when the dialog opens
-  useEffect(() => {
+  const [prevSync, setPrevSync] = useState({ open: false, defaultNickname })
+  if (open !== prevSync.open || defaultNickname !== prevSync.defaultNickname) {
+    setPrevSync({ open, defaultNickname })
     if (open) {
       setNickname(defaultNickname)
       setCustomRoomId('')
@@ -58,7 +60,7 @@ export function CreateRoomDialog({
       setArchiveAvailable(readLocalSnapshot() !== null)
       setAutoFillDefaultQueue(false)
     }
-  }, [open, defaultNickname])
+  }
 
   const canSubmit = nickname.trim() && !(passwordEnabled && !password.trim())
 

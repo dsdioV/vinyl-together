@@ -1,4 +1,4 @@
-import { useSocketContext } from '@/providers/SocketProvider'
+import { useSocketContext } from '@/providers/socketContext'
 import { usePlayerStore } from '@/stores/playerStore'
 import { getTrackCoverUrl } from '@/lib/utils'
 import { useRoomStore } from '@/stores/roomStore'

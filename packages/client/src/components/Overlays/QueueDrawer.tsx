@@ -7,14 +7,14 @@ import { cn, getSourceUrl, getTrackCoverUrl } from '@/lib/utils'
 import { filterQueueTracks } from '@/lib/queueFilter'
 import { usePlayerStore } from '@/stores/playerStore'
 import { useRoomStore } from '@/stores/roomStore'
-import { useSocketContext } from '@/providers/SocketProvider'
+import { useSocketContext } from '@/providers/socketContext'
 import { advanceRoundRobinOrder, orderQueueForPlayback, type Track } from '@music-together/shared'
 import { EVENTS } from '@music-together/shared'
 import { useHasHover } from '@/hooks/useHasHover'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { AbilityContext } from '@/providers/AbilityProvider'
+import { AbilityContext } from '@/providers/abilityContext'
 import {
   ArrowUpToLine,
   ChevronDown,

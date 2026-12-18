@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { EVENTS, getVoteActionLabel, getVoteReasonLabel } from '@music-together/shared'
 import type { VoteState, VoteAction } from '@music-together/shared'
-import { useSocketContext } from '@/providers/SocketProvider'
+import { useSocketContext } from '@/providers/socketContext'
 import { useSocketEvent } from './useSocketEvent'
 import { toast } from 'sonner'
 

@@ -13,7 +13,7 @@ import { getMedianRTT } from '@/lib/clockSync'
 import { useRoomStore } from '@/stores/roomStore'
 import { getActiveLocalAudioTaskCount, useLocalAudioStore } from '@/stores/localAudioStore'
 import { isLocalAudioTerminal, localAudioStatusProgress } from '@/lib/localAudioProtocol'
-import { useSocketContext } from '@/providers/SocketProvider'
+import { useSocketContext } from '@/providers/socketContext'
 import { toast } from 'sonner'
 import type { SearchDialogSection } from '@/components/Overlays/SearchDialog'
 
@@ -52,16 +52,17 @@ export function RoomHeader({
   const { isConnected } = useSocketContext()
 
   // Poll RTT from clockSync module every 3s
-  const [rtt, setRtt] = useState(0)
+  const [polledRtt, setPolledRtt] = useState(() => (isConnected ? getMedianRTT() : 0))
   useEffect(() => {
-    if (!isConnected) {
-      setRtt(0)
-      return
+    if (!isConnected) return
+    const immediate = setTimeout(() => setPolledRtt(getMedianRTT()), 0)
+    const timer = setInterval(() => setPolledRtt(getMedianRTT()), 3000)
+    return () => {
+      clearTimeout(immediate)
+      clearInterval(timer)
     }
-    setRtt(getMedianRTT())
-    const timer = setInterval(() => setRtt(getMedianRTT()), 3000)
-    return () => clearInterval(timer)
   }, [isConnected])
+  const rtt = isConnected ? polledRtt : 0
 
   const rttColor = !isConnected
     ? 'text-destructive'

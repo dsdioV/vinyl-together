@@ -34,11 +34,17 @@ export function ChatPanel() {
   useEffect(() => {
     if (isAtBottomRef.current) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-    } else {
-      // User has scrolled up — show new message hint
-      setShowNewMsgHint(true)
     }
   }, [messages])
+
+  // Show new message hint when new messages arrive while scrolled up
+  useEffect(() => {
+    return useChatStore.subscribe((state, prevState) => {
+      if (state.messages.length > prevState.messages.length && !isAtBottomRef.current) {
+        setShowNewMsgHint(true)
+      }
+    })
+  }, [])
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })

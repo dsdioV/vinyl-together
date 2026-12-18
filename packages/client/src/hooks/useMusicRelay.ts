@@ -1,6 +1,6 @@
 import { EVENTS } from '@music-together/shared'
 import { useEffect } from 'react'
-import { useSocketContext } from '@/providers/SocketProvider'
+import { useSocketContext } from '@/providers/socketContext'
 import { storage } from '@/lib/storage'
 
 const RELAY_URL_PREFIX = 'https://u.y.qq.com/cgi-bin/musicu.fcg?'

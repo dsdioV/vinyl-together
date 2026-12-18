@@ -1,4 +1,4 @@
-import { useSocketContext } from '@/providers/SocketProvider'
+import { useSocketContext } from '@/providers/socketContext'
 import { useRoomStore } from '@/stores/roomStore'
 import { EVENTS, advanceRoundRobinOrder } from '@music-together/shared'
 import type { DefaultQueueDelta, DefaultQueueTrackRef, PlayedTrack, QueueDelta, Track } from '@music-together/shared'
@@ -63,7 +63,7 @@ export function useQueueSync() {
     const onDefaultQueueDelta = (delta: DefaultQueueDelta) => {
       const room = useRoomStore.getState().room
       if (!room) return
-      let defaultQueue = [...room.defaultQueue]
+      const defaultQueue = [...room.defaultQueue]
       switch (delta.type) {
         case 'add': {
           const existing = new Set(defaultQueue.map((t) => t.id))

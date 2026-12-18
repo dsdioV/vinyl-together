@@ -4,7 +4,7 @@ import { Archive, Download, Save, Upload } from 'lucide-react'
 import { LIMITS } from '@music-together/shared'
 import { Button } from '@/components/ui/button'
 import { useRoomStore } from '@/stores/roomStore'
-import { useSocketContext } from '@/providers/SocketProvider'
+import { useSocketContext } from '@/providers/socketContext'
 import { useSnapshotRestore } from '@/hooks/useSnapshotRestore'
 import { storage } from '@/lib/storage'
 import {

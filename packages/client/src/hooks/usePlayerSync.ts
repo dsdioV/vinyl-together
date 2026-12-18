@@ -9,7 +9,7 @@ import {
   SYNC_INITIAL_WINDOW_MS,
 } from '@/lib/constants'
 import { storage } from '@/lib/storage'
-import { useSocketContext } from '@/providers/SocketProvider'
+import { useSocketContext } from '@/providers/socketContext'
 import { usePlayerStore } from '@/stores/playerStore'
 import { useRoomStore } from '@/stores/roomStore'
 import type { ScheduledPlayState, Track } from '@music-together/shared'

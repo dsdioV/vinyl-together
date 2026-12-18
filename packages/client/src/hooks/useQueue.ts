@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 import { EVENTS, type Track } from '@music-together/shared'
-import { useSocketContext } from '@/providers/SocketProvider'
+import { useSocketContext } from '@/providers/socketContext'
 import { toQueueTrackInput } from '@/lib/utils'
 import { emitInChunks } from '@/lib/batchQueueAdd'
 

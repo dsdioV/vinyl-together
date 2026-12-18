@@ -17,11 +17,11 @@ import { DefaultPlaylistSection } from './DefaultPlaylistSection'
 import { storage } from '@/lib/storage'
 import { usePlayerStore } from '@/stores/playerStore'
 import { useRoomStore } from '@/stores/roomStore'
-import { useSocketContext } from '@/providers/SocketProvider'
+import { useSocketContext } from '@/providers/socketContext'
 import type { AudioQuality } from '@music-together/shared'
 import { EVENTS, LIMITS, VOTE, requiredVoteCount } from '@music-together/shared'
 import { Check, Copy, Lock, LockOpen, Pencil, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { SettingRow } from './SettingRow'
 
@@ -93,24 +93,30 @@ export function RoomSettingsSection({ onUpdateSettings }: RoomSettingsSectionPro
   const neededVotes = requiredVoteCount(room?.users.length ?? 1, room?.voteThreshold ?? VOTE.DEFAULT_THRESHOLD)
   const neededVotesPercent = Math.round((neededVotes / (room?.users.length ?? 1)) * 100)
   // Sync from room when it changes (e.g. another admin updated it)
-  useEffect(() => {
+  const [prevVoteThreshold, setPrevVoteThreshold] = useState(room?.voteThreshold)
+  if (room?.voteThreshold !== prevVoteThreshold) {
+    setPrevVoteThreshold(room?.voteThreshold)
     if (room?.voteThreshold !== undefined) {
       setVoteThresholdPercent(Math.round(room.voteThreshold * 100))
     }
-  }, [room?.voteThreshold])
+  }
 
   // 主队列上限
   const [maxQueueSize, setMaxQueueSize] = useState(() => room?.maxQueueSize ?? LIMITS.QUEUE_MAX_SIZE_DEFAULT)
-  useEffect(() => {
+  const [prevMaxQueueSize, setPrevMaxQueueSize] = useState(room?.maxQueueSize)
+  if (room?.maxQueueSize !== prevMaxQueueSize) {
+    setPrevMaxQueueSize(room?.maxQueueSize)
     if (room?.maxQueueSize !== undefined) {
       setMaxQueueSize(room.maxQueueSize)
     }
-  }, [room?.maxQueueSize])
+  }
 
-  useEffect(() => {
+  const [prevHasPassword, setPrevHasPassword] = useState(room?.hasPassword)
+  if (room?.hasPassword !== prevHasPassword) {
+    setPrevHasPassword(room?.hasPassword)
     setPasswordEnabled(room?.hasPassword ?? false)
     setPasswordInput('')
-  }, [room?.hasPassword])
+  }
 
   const copyRoomLink = () => {
     const url = `${window.location.origin}/room/${room?.id}`

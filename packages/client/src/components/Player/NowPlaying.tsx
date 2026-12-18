@@ -15,30 +15,27 @@ interface NowPlayingProps {
 
 export function NowPlaying({ compact = false, onCoverClick }: NowPlayingProps) {
   const currentTrack = usePlayerStore((s) => s.currentTrack)
-  const [coverError, setCoverError] = useState(false)
+  const [failedCoverKey, setFailedCoverKey] = useState<string | null>(null)
   const coverUrl = currentTrack ? getTrackCoverUrl(currentTrack) : undefined
+  const coverKey = currentTrack && coverUrl ? `${currentTrack.id}:${coverUrl}` : null
   const sourceUrl = currentTrack ? getSourceUrl(currentTrack) : null
 
   // Skip layoutId on first frame to prevent unwanted entry animation
   const [ready, setReady] = useState(false)
   useEffect(() => {
-    setReady(true)
+    const frameId = requestAnimationFrame(() => setReady(true))
+    return () => cancelAnimationFrame(frameId)
   }, [])
   const layoutId = ready ? 'cover-art' : undefined
 
-  // Reset error state when track changes
-  useEffect(() => {
-    setCoverError(false)
-  }, [currentTrack?.id])
-
-  const showCover = coverUrl && !coverError
+  const showCover = Boolean(coverUrl && failedCoverKey !== coverKey)
 
   const coverContent = showCover ? (
     <img
       src={coverUrl}
       alt={currentTrack?.title ?? ''}
       className="h-full w-full object-cover"
-      onError={() => setCoverError(true)}
+      onError={() => setFailedCoverKey(coverKey)}
     />
   ) : (
     <div className="flex h-full w-full items-center justify-center bg-stage/10">

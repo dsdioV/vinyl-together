@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 
 /**
  * Measures the minimum dimension (min of width/height) of a container element.
@@ -10,7 +10,9 @@ import { useCallback, useRef, useState } from 'react'
 export function useCoverWidth(paused: boolean) {
   const [width, setWidth] = useState(0)
   const pausedRef = useRef(paused)
-  pausedRef.current = paused
+  useLayoutEffect(() => {
+    pausedRef.current = paused
+  }, [paused])
   const observerRef = useRef<ResizeObserver | null>(null)
 
   const ref = useCallback((node: HTMLDivElement | null) => {

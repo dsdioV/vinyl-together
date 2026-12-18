@@ -7,7 +7,7 @@ import {
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
 import { KeyRound, Palette, Settings2, Type, Users, type LucideIcon } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { RoomSettingsSection } from './Settings/RoomSettingsSection'
 import { MembersSection } from './Settings/MembersSection'
 import { AppearanceSection } from './Settings/AppearanceSection'
@@ -86,14 +86,19 @@ export function SettingsDialog({
   onSetUserRole,
   initialTab,
 }: SettingsDialogProps) {
-  const [tab, setTab] = useState<SettingsTab>('room')
+  const [tab, setTab] = useState<SettingsTab>(initialTab ?? 'room')
 
   // When dialog opens with an initialTab, jump to it
-  useEffect(() => {
+  const [prevSync, setPrevSync] = useState<{ open: boolean; initialTab?: SettingsTab }>({
+    open: false,
+    initialTab,
+  })
+  if (open !== prevSync.open || initialTab !== prevSync.initialTab) {
+    setPrevSync({ open, initialTab })
     if (open && initialTab) {
       setTab(initialTab)
     }
-  }, [open, initialTab])
+  }
 
   return (
     <ResponsiveDialog open={open} onOpenChange={onOpenChange}>

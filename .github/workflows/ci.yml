@@ -30,5 +30,8 @@ jobs:
           pnpm --filter @music-together/server exec tsc --noEmit
           pnpm --filter @music-together/client run typecheck
 
+      - name: Lint
+        run: pnpm --filter @music-together/client run lint
+
       - name: Test (unit + architecture & design invariants)
         run: pnpm test

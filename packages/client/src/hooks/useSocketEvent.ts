@@ -1,6 +1,6 @@
 import type { ServerToClientEvents } from '@music-together/shared'
-import { useSocketContext } from '@/providers/SocketProvider'
-import { useEffect, useRef } from 'react'
+import { useSocketContext } from '@/providers/socketContext'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 
 /**
  * Generic hook to subscribe to a typed Socket.IO event.
@@ -14,7 +14,9 @@ export function useSocketEvent<E extends keyof ServerToClientEvents>(event: E, h
 
   // Keep a stable ref so the effect doesn't re-subscribe on every render
   const handlerRef = useRef(handler)
-  handlerRef.current = handler
+  useLayoutEffect(() => {
+    handlerRef.current = handler
+  }, [handler])
 
   useEffect(() => {
     // Wrapper delegates to the latest handler via ref.

@@ -19,8 +19,8 @@ import {
 import { formatDuration } from '@/lib/format'
 import { PLATFORM_ACTIVE, PLATFORM_SHORT_LABELS, PLATFORM_TEXT } from '@/lib/platform'
 import { cn, toQueueTrackInput } from '@/lib/utils'
-import { AbilityContext } from '@/providers/AbilityProvider'
-import { useSocketContext } from '@/providers/SocketProvider'
+import { AbilityContext } from '@/providers/abilityContext'
+import { useSocketContext } from '@/providers/socketContext'
 import { useRoomStore } from '@/stores/roomStore'
 import { EVENTS, LIMITS } from '@music-together/shared'
 import type {

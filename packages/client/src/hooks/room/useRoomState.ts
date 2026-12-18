@@ -1,4 +1,4 @@
-import { useSocketContext } from '@/providers/SocketProvider'
+import { useSocketContext } from '@/providers/socketContext'
 import { useRoomStore } from '@/stores/roomStore'
 import { storage } from '@/lib/storage'
 import { ERROR_CODE, EVENTS } from '@music-together/shared'
@@ -20,7 +20,9 @@ export function useRoomState() {
   const navigate = useNavigate()
   const { socket } = useSocketContext()
   const navigateRef = useRef(navigate)
-  navigateRef.current = navigate
+  useEffect(() => {
+    navigateRef.current = navigate
+  }, [navigate])
 
   // Guard against React Strict Mode double-mount sending cookies twice.
   // Persists across cleanup/re-setup so the second mount is a no-op.

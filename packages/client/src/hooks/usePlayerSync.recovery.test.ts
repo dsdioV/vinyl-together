@@ -25,7 +25,7 @@ const mockSocket = {
   },
 }
 
-vi.mock('@/providers/SocketProvider', () => ({
+vi.mock('@/providers/socketContext', () => ({
   useSocketContext: () => ({ socket: mockSocket }),
 }))
 

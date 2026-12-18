@@ -14,7 +14,7 @@ import { unlockAudio } from '@/lib/audioUnlock'
 import { ACTION_LOADING_TIMEOUT_MS } from '@/lib/constants'
 import { storage } from '@/lib/storage'
 import { setPendingSnapshotRestore } from '@/lib/pendingSnapshotRestore'
-import { useSocketContext } from '@/providers/SocketProvider'
+import { useSocketContext } from '@/providers/socketContext'
 import { useRoomStore } from '@/stores/roomStore'
 import { useChatStore } from '@/stores/chatStore'
 import { useVersionCheck } from '@/hooks/useVersionCheck'
@@ -48,9 +48,11 @@ export default function HomePage() {
 
   // Refs for onError closure to always read the latest values
   const passwordDialogRef = useRef(passwordDialog)
-  passwordDialogRef.current = passwordDialog
   const directRoomIdRef = useRef(directRoomId)
-  directRoomIdRef.current = directRoomId
+  useEffect(() => {
+    passwordDialogRef.current = passwordDialog
+    directRoomIdRef.current = directRoomId
+  }, [passwordDialog, directRoomId])
   const lastJoinedRoomIdRef = useRef('')
   /** 建房时勾选的「自动恢复默认歌单存档」，等 ROOM_CREATED 成功后转为 pending（失败则丢弃） */
   const createAutoFillRef = useRef<boolean | null>(null)
@@ -59,11 +61,11 @@ export default function HomePage() {
   const savedNickname = storage.getNickname()
 
   /** 未连接时直接拦截建房/进房操作，避免 emit 石沉大海后只报笼统的「操作超时」 */
-  const requireConnection = () => {
+  const requireConnection = useCallback(() => {
     if (isConnected) return true
     toast.error('尚未连接到服务器，请稍候再试')
     return false
-  }
+  }, [isConnected])
 
   // Safety timeout: reset actionLoading after 15s to prevent stuck button
   useEffect(() => {
@@ -193,14 +195,17 @@ export default function HomePage() {
    * 密码房间：本地记住过密码就直接带上，避免每次进房都弹密码框。
    * 密码已失效时服务端会返回 WRONG_PASSWORD，此时清除记忆并回退到密码弹窗。
    */
-  const joinWithRememberedPassword = (room: RoomListItem, nickname: string): boolean => {
-    const remembered = storage.getRoomPassword(room.id)
-    if (!remembered) return false
-    lastJoinedRoomIdRef.current = room.id
-    setActionLoading(true)
-    joinRoom(room.id, nickname, remembered)
-    return true
-  }
+  const joinWithRememberedPassword = useCallback(
+    (room: RoomListItem, nickname: string): boolean => {
+      const remembered = storage.getRoomPassword(room.id)
+      if (!remembered) return false
+      lastJoinedRoomIdRef.current = room.id
+      setActionLoading(true)
+      joinRoom(room.id, nickname, remembered)
+      return true
+    },
+    [joinRoom],
+  )
 
   const handleRoomClick = async (room: RoomListItem) => {
     if (actionLoading) return
@@ -278,7 +283,7 @@ export default function HomePage() {
         joinRoom(pending.roomId, nickname)
       }
     },
-    [joinRoom],
+    [joinRoom, joinWithRememberedPassword, requireConnection],
   )
 
   return (

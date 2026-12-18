@@ -1,4 +1,4 @@
-import { useSocketContext } from '@/providers/SocketProvider'
+import { useSocketContext } from '@/providers/socketContext'
 import { resetAllRoomState } from '@/lib/resetStores'
 import { storage } from '@/lib/storage'
 import { EVENTS } from '@music-together/shared'

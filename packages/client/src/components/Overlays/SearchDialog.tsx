@@ -17,7 +17,7 @@ import { useSearch, type SearchType } from '@/hooks/useSearch'
 import { usePlaylist, parsePlaylistInput } from '@/hooks/usePlaylist'
 import { useAuth } from '@/hooks/useAuth'
 import { usePlatformAutoSwitch } from '@/hooks/usePlatformAutoSwitch'
-import { useSocketContext } from '@/providers/SocketProvider'
+import { useSocketContext } from '@/providers/socketContext'
 import { EVENTS, parseExternalPlaylistUrl } from '@music-together/shared'
 import type { MusicSource, Track, Playlist } from '@music-together/shared'
 import { Loader2, Music2, Search, ListMusic, Hash } from 'lucide-react'
@@ -78,6 +78,7 @@ export function SearchDialog({
 }: SearchDialogProps) {
   const [section, setSection] = useState<SearchDialogSection>('online')
   const [source, setSource] = useState<MusicSource>('netease')
+  const [addedIds, setAddedIds] = useState<Set<string>>(new Set())
   const { platformStatus, myStatus } = useAuth()
   const { preferredSearchPlatform } = usePlatformAutoSwitch(platformStatus, myStatus)
 
@@ -88,19 +89,20 @@ export function SearchDialog({
     setPrevPreferred(preferredSearchPlatform)
     if (preferredSearchPlatform && preferredSearchPlatform !== source) {
       setSource(preferredSearchPlatform)
+      setAddedIds(new Set())
     }
   }
 
   const [searchType, setSearchType] = useState<SearchType>('song') // SearchType from useSearch
   const [keyword, setKeyword] = useState('')
-  const [addedIds, setAddedIds] = useState<Set<string>>(new Set())
   const [showIdInput, setShowIdInput] = useState(false)
   const [idInput, setIdInput] = useState('')
   const [idLoading, setIdLoading] = useState(false)
   const [externalMounted, setExternalMounted] = useState(false)
   const [externalInitialUrl, setExternalInitialUrl] = useState('')
   // 其它平台歌单「去搜索」发起的单曲搜索：等 source / searchType 状态落地后只执行一次
-  const [pendingTrackSearch, setPendingTrackSearch] = useState<{ keyword: string; source: MusicSource } | null>(null)
+  const pendingTrackSearchRef = useRef<{ keyword: string; source: MusicSource } | null>(null)
+  const [pendingSearchTrigger, setPendingSearchTrigger] = useState(0)
   const listRef = useRef<VirtualTrackListRef>(null)
   const sourceContainerRef = useRef<HTMLDivElement>(null)
   const [pillStyle, setPillStyle] = useState({ left: 0, width: 0 })
@@ -139,14 +141,14 @@ export function SearchDialog({
   const prevSourceRef = useRef(source)
   const prevTypeRef = useRef(searchType)
   useEffect(() => {
-    if (pendingTrackSearch) {
+    const pending = pendingTrackSearchRef.current
+    if (pending) {
       // Wait until the requested source/type have been applied to state
-      if (source !== pendingTrackSearch.source || searchType !== 'song') return
+      if (source !== pending.source || searchType !== 'song') return
+      pendingTrackSearchRef.current = null
       prevSourceRef.current = source
       prevTypeRef.current = searchType
-      setPendingTrackSearch(null)
-      setAddedIds(new Set())
-      search(pendingTrackSearch.keyword)
+      search(pending.keyword)
       listRef.current?.scrollToTop()
       return
     }
@@ -155,11 +157,10 @@ export function SearchDialog({
     prevSourceRef.current = source
     prevTypeRef.current = searchType
     if ((sourceChanged || typeChanged) && keyword.trim()) {
-      setAddedIds(new Set())
       search(keyword.trim())
       if (searchType === 'song') listRef.current?.scrollToTop()
     }
-  }, [source, searchType, keyword, search, pendingTrackSearch])
+  }, [source, searchType, keyword, search, pendingSearchTrigger])
 
   // Measure active source button position for sliding pill
   const measurePill = useCallback(() => {
@@ -212,13 +213,15 @@ export function SearchDialog({
   }, [initialSection, open])
 
   // Reset album detail and external playlist state when dialog closes
-  useEffect(() => {
+  const [prevOpen, setPrevOpen] = useState(open)
+  if (open !== prevOpen) {
+    setPrevOpen(open)
     if (!open) {
       setSelectedAlbum(null)
       setExternalMounted(false)
       setExternalInitialUrl('')
     }
-  }, [open])
+  }
 
   const handleSearch = (overrideKeyword?: string) => {
     const searchKeyword = (overrideKeyword ?? keyword).trim()
@@ -366,7 +369,8 @@ export function SearchDialog({
     setSearchType('song')
     setSource(preferredSource)
     setAddedIds(new Set())
-    setPendingTrackSearch({ keyword: query, source: preferredSource })
+    pendingTrackSearchRef.current = { keyword: query, source: preferredSource }
+    setPendingSearchTrigger((n) => n + 1)
   }, [])
 
   return (

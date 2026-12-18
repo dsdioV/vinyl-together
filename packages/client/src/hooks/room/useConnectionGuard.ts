@@ -1,4 +1,4 @@
-import { useSocketContext } from '@/providers/SocketProvider'
+import { useSocketContext } from '@/providers/socketContext'
 import { resetAllRoomState } from '@/lib/resetStores'
 import { abortActiveLocalAudioUpload } from './useLocalAudioSync'
 import { useEffect } from 'react'
