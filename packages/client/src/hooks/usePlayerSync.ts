@@ -196,7 +196,7 @@ export function usePlayerSync(
           // 请求一次权威状态：同步响应会带回刷新后的曲目直链与位置，客户端据此重建播放器。
           // （直接 emit PLAYER_PLAY 对普通成员会变成一次投票，且服务端已在播放时并不会改变什么。）
           console.warn('onResume: local player unusable, requesting authoritative sync with stream refresh')
-          socket.emit(EVENTS.PLAYER_SYNC_REQUEST, { refreshStream: true })
+          socket.emit(EVENTS.PLAYER_SYNC_REQUEST, { refreshStream: true, reason: 'resume_unusable' })
           return
         }
         // localUnusable 已排除 null，这里显式收窄类型

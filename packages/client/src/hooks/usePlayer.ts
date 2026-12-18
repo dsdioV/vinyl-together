@@ -4,7 +4,7 @@ import { storage } from '@/lib/storage'
 import { useSocketContext } from '@/providers/socketContext'
 import { usePlayerStore } from '@/stores/playerStore'
 import { useRoomStore } from '@/stores/roomStore'
-import type { ScheduledPlayState, Track } from '@music-together/shared'
+import type { PlayerNextReason, PlayerSyncRefreshReason, ScheduledPlayState, Track } from '@music-together/shared'
 import { EVENTS } from '@music-together/shared'
 import { useCallback, useEffect, useRef } from 'react'
 import {
@@ -43,18 +43,21 @@ export function usePlayer() {
   const recoveredTrackIdRef = useRef<string | null>(null)
   const lyricFetchedTrackIdRef = useRef<string | null>(null)
 
-  const next = useCallback(() => socket.emit(EVENTS.PLAYER_NEXT), [socket])
+  const next = useCallback(() => socket.emit(EVENTS.PLAYER_NEXT, { reason: 'manual' }), [socket])
 
   // Auto-next on song end: only the current conductor (hostId) emits PLAYER_NEXT.
   // The conductor is auto-elected by the server (owner > admin > member).
   // Other clients silently wait to prevent duplicate PLAYER_NEXT events.
-  const autoNext = useCallback(() => {
-    const { room } = useRoomStore.getState()
-    const myId = storage.getUserId()
-    if (room?.hostId === myId) {
-      socket.emit(EVENTS.PLAYER_NEXT)
-    }
-  }, [socket])
+  const autoNext = useCallback(
+    (reason?: PlayerNextReason) => {
+      const { room } = useRoomStore.getState()
+      const myId = storage.getUserId()
+      if (room?.hostId === myId) {
+        socket.emit(EVENTS.PLAYER_NEXT, { reason: reason ?? 'track_end' })
+      }
+    },
+    [socket],
+  )
 
   // -------------------------------------------------------------------------
   // 播放对账（playback reconciliation）
@@ -76,14 +79,17 @@ export function usePlayer() {
 
   /** 向服务端要一次权威状态（可选要求刷新直链），用于漏收事件或流链接失效后的自愈 */
   const requestAuthoritativeSync = useCallback(
-    (refreshStream = false): boolean => {
+    (refreshStream = false, reason?: PlayerSyncRefreshReason): boolean => {
       const st = reconcileRef.current
       const now = Date.now()
       if (refreshStream) {
         if (now - st.lastRefreshRequestAt < 5_000) return false
         st.lastRefreshRequestAt = now
         st.lastSyncRequestAt = now
-        socket.emit(EVENTS.PLAYER_SYNC_REQUEST, { refreshStream: true })
+        socket.emit(EVENTS.PLAYER_SYNC_REQUEST, {
+          refreshStream: true,
+          ...(reason ? { reason } : {}),
+        })
         return true
       }
       if (now - st.lastSyncRequestAt < RECONCILE_INTERVAL_MS) return false
@@ -97,7 +103,7 @@ export function usePlayer() {
   const handleStallReload = useCallback(
     (attempt: number) => {
       if (shouldRequestStreamRefreshOnReconcile(attempt)) {
-        requestAuthoritativeSync(true)
+        requestAuthoritativeSync(true, 'stall_reload')
       }
     },
     [requestAuthoritativeSync],
@@ -170,7 +176,7 @@ export function usePlayer() {
       st.attempt += 1
       st.lastAttemptAt = now
       const wantRefresh = shouldRequestStreamRefreshOnReconcile(st.attempt)
-      const emitted = requestAuthoritativeSync(wantRefresh)
+      const emitted = requestAuthoritativeSync(wantRefresh, wantRefresh ? 'reconcile_retry' : undefined)
       if (!wantRefresh || !emitted) {
         loadFromRoomState()
       }

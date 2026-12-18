@@ -1,4 +1,5 @@
 import type { EVENTS } from './events.js'
+import type { PlayerNextReason, PlayerSyncRefreshReason } from './schemas.js'
 import type {
   AudioQuality,
   ChatMessage,
@@ -177,10 +178,10 @@ export interface ClientToServerEvents {
   [EVENTS.PLAYER_PLAY]: (data?: { trackId?: string }) => void
   [EVENTS.PLAYER_PAUSE]: () => void
   [EVENTS.PLAYER_SEEK]: (data: { currentTime: number }) => void
-  [EVENTS.PLAYER_NEXT]: () => void
+  [EVENTS.PLAYER_NEXT]: (data?: { reason?: PlayerNextReason }) => void
   [EVENTS.PLAYER_PREV]: () => void
   [EVENTS.PLAYER_SYNC]: (data: { currentTime: number; hostServerTime?: number }) => void
-  [EVENTS.PLAYER_SYNC_REQUEST]: (data?: { refreshStream?: boolean }) => void
+  [EVENTS.PLAYER_SYNC_REQUEST]: (data?: { refreshStream?: boolean; reason?: PlayerSyncRefreshReason }) => void
   [EVENTS.PLAYER_SET_MODE]: (data: { mode: PlayMode }) => void
 
   [EVENTS.QUEUE_ADD]: (data: { track: QueueTrackInput }) => void

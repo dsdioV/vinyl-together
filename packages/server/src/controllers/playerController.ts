@@ -2,6 +2,7 @@ import {
   EVENTS,
   ERROR_CODE,
   defineAbilityFor,
+  playerNextSchema,
   playerPlaySchema,
   playerSeekSchema,
   playerSetModeSchema,
@@ -76,8 +77,9 @@ export function registerPlayerController(io: TypedServer, socket: TypedSocket) {
   const withRoom = createWithRoom(io)
   socket.on(
     EVENTS.PLAYER_NEXT,
-    withRoom(async (ctx) => {
-      if (ctx.user.id !== ctx.room.hostId) {
+    withRoom(async (ctx, raw) => {
+      const isConductor = ctx.user.id === ctx.room.hostId
+      if (!isConductor) {
         const ability = defineAbilityFor(ctx.user.role)
         if (!ability.can('next', 'Player')) {
           ctx.socket.emit(EVENTS.ROOM_ERROR, {
@@ -87,13 +89,41 @@ export function registerPlayerController(io: TypedServer, socket: TypedSocket) {
           return
         }
       }
-      await playerService.playNextTrackInRoom(ctx.io, ctx.roomId, ctx.room.playMode)
+      const parsed = playerNextSchema.safeParse(raw)
+      const reason = parsed.success ? (parsed.data?.reason ?? 'unspecified') : 'unspecified'
+      const current = ctx.room.currentTrack
+      const positionSec = Number(estimateCurrentTime(ctx.roomId).toFixed(1))
+      const logContext = {
+        roomId: ctx.roomId,
+        userId: ctx.user.id,
+        isConductor,
+        reason,
+        trackId: current?.id,
+        title: current?.title,
+        source: current?.source,
+        positionSec,
+      }
+      if (reason === 'stall_skip' || reason === 'load_error' || reason === 'unlock_timeout') {
+        logger.warn(`Playback auto-skip (${reason}) for "${current?.title ?? 'none'}" in room ${ctx.roomId}`, logContext)
+      } else {
+        logger.info(`Playback next (${reason}) for "${current?.title ?? 'none'}" in room ${ctx.roomId}`, logContext)
+      }
+      await playerService.playNextTrackInRoom(ctx.io, ctx.roomId, ctx.room.playMode, { reason })
     }),
   )
 
   socket.on(
     EVENTS.PLAYER_PREV,
     withPermission('prev', 'Player', async (ctx) => {
+      const current = ctx.room.currentTrack
+      logger.info(`Playback prev for "${current?.title ?? 'none'}" in room ${ctx.roomId}`, {
+        roomId: ctx.roomId,
+        userId: ctx.user.id,
+        trackId: current?.id,
+        title: current?.title,
+        source: current?.source,
+        positionSec: Number(estimateCurrentTime(ctx.roomId).toFixed(1)),
+      })
       await playerService.playPrevTrackInRoom(ctx.io, ctx.roomId)
     }),
   )
@@ -154,6 +184,15 @@ export function registerPlayerController(io: TypedServer, socket: TypedSocket) {
       if (room.playState.isPlaying) {
         const estimated = estimateCurrentTime(mapping.roomId)
         if (!playerService.validateConductorReport(mapping.roomId, currentTime, estimated)) {
+          logger.warn(`Rejected stale conductor sync report in room ${mapping.roomId}`, {
+            roomId: mapping.roomId,
+            userId: mapping.userId,
+            trackId: room.currentTrack?.id,
+            title: room.currentTrack?.title,
+            reportedSec: Number(currentTime.toFixed(1)),
+            estimatedSec: Number(estimated.toFixed(1)),
+            driftSec: Number((estimated - currentTime).toFixed(1)),
+          })
           return
         }
       }
@@ -186,7 +225,21 @@ export function registerPlayerController(io: TypedServer, socket: TypedSocket) {
 
       const parsed = playerSyncRequestSchema.safeParse(raw)
       if (parsed.success && parsed.data?.refreshStream && room.currentTrack) {
-        await playerService.refreshCurrentTrackStreamUrl(mapping.roomId)
+        const reason = parsed.data.reason ?? 'unspecified'
+        logger.warn(`Playback stream refresh requested (${reason}) for "${room.currentTrack.title}" in room ${mapping.roomId}`, {
+          roomId: mapping.roomId,
+          userId: mapping.userId,
+          reason,
+          trackId: room.currentTrack.id,
+          title: room.currentTrack.title,
+          source: room.currentTrack.source,
+          isPlaying: room.playState.isPlaying,
+          positionSec: Number(estimateCurrentTime(mapping.roomId).toFixed(1)),
+        })
+        await playerService.refreshCurrentTrackStreamUrl(mapping.roomId, {
+          reason,
+          requestedBy: mapping.userId,
+        })
       }
 
       const latestRoom = roomRepo.get(mapping.roomId)

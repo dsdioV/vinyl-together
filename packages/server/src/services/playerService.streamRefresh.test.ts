@@ -9,6 +9,17 @@ const musicProviderMocks = vi.hoisted(() => ({
   getCover: vi.fn(),
 }))
 
+const loggerMocks = vi.hoisted(() => ({
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
+  debug: vi.fn(),
+}))
+
+vi.mock('../utils/logger.js', () => ({
+  logger: loggerMocks,
+}))
+
 vi.mock('./musicProvider.js', () => ({
   musicProvider: musicProviderMocks,
 }))
@@ -17,7 +28,7 @@ vi.mock('./roomLifecycleService.js', () => ({
   broadcastRoomList: vi.fn(),
 }))
 
-import { cleanupRoom, refreshCurrentTrackStreamUrl, resumeTrack } from './playerService.js'
+import { cleanupRoom, playNextTrackInRoom, refreshCurrentTrackStreamUrl, resumeTrack } from './playerService.js'
 
 const roomIds: string[] = []
 
@@ -72,6 +83,10 @@ function mountRoom(track: Track, playState: RoomData['playState']): RoomData {
 afterEach(() => {
   musicProviderMocks.getStreamUrlResult.mockReset()
   musicProviderMocks.getCover.mockReset()
+  loggerMocks.info.mockReset()
+  loggerMocks.warn.mockReset()
+  loggerMocks.error.mockReset()
+  loggerMocks.debug.mockReset()
   for (const roomId of roomIds.splice(0)) {
     cleanupRoom(roomId)
     roomRepo.delete(roomId)
@@ -177,6 +192,52 @@ describe('playerService stream URL refresh on stuck playback / resume', () => {
       expect.objectContaining({
         track: expect.objectContaining({ streamUrl: 'https://cdn.example.com/fresh-after-pause.mp3' }),
         playState: expect.objectContaining({ isPlaying: true, currentTime: 42 }),
+      }),
+    )
+  })
+
+  it('logs structured room-scoped diagnostics for stream refresh reason/cooldown and duplicate PLAYER_NEXT debounce', async () => {
+    const track1 = neteaseTrack('track-1', 'https://cdn.example.com/old-1.mp3')
+    const track2 = neteaseTrack('track-2', 'https://cdn.example.com/old-2.mp3')
+    const room = mountRoom(track1, { isPlaying: true, currentTime: 45, serverTimestamp: Date.now() })
+    room.queue = [track1, track2]
+    musicProviderMocks.getStreamUrlResult.mockResolvedValue({
+      url: 'https://cdn.example.com/fresh-diag.mp3',
+    })
+
+    await refreshCurrentTrackStreamUrl(room.id, { reason: 'stall_reload', requestedBy: 'user-9' })
+    expect(loggerMocks.info).toHaveBeenCalledWith(
+      expect.stringContaining('Refreshed stream URL'),
+      expect.objectContaining({
+        roomId: room.id,
+        reason: 'stall_reload',
+        userId: 'user-9',
+        trackId: 'track-1',
+        source: 'netease',
+      }),
+    )
+
+    // Immediate retry within cooldown logs cooldown diagnostic
+    await refreshCurrentTrackStreamUrl(room.id, { reason: 'stall_reload', requestedBy: 'user-9' })
+    expect(loggerMocks.info).toHaveBeenCalledWith(
+      expect.stringContaining('cooldown'),
+      expect.objectContaining({
+        roomId: room.id,
+        reason: 'stall_reload',
+        userId: 'user-9',
+      }),
+    )
+
+    // Back-to-back PLAYER_NEXT inside debounce window logs duplicate skip
+    const io = { to: vi.fn(() => ({ emit: vi.fn() })) } as unknown as TypedServer
+    await playNextTrackInRoom(io, room.id, 'loop-all', { reason: 'stall_skip' })
+    await playNextTrackInRoom(io, room.id, 'loop-all', { reason: 'stall_skip' })
+    expect(loggerMocks.info).toHaveBeenCalledWith(
+      'Skipped duplicate PLAYER_NEXT',
+      expect.objectContaining({
+        roomId: room.id,
+        droppedBy: 'debounce',
+        reason: 'stall_skip',
       }),
     )
   })

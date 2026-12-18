@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react'
-import type { Track } from '@music-together/shared'
+import type { PlayerNextReason, Track } from '@music-together/shared'
 import { usePlayerStore } from '@/stores/playerStore'
 import {
   CURRENT_TIME_THROTTLE_MS,
@@ -53,7 +53,7 @@ const RELATIVE_URL_SOURCES: ReadonlySet<Track['source']> = new Set([
  * Phase 2: loadedmetadata → seek to target → fade-in unmute (or immediate unmute in background)
  */
 export function useHowl(
-  onTrackEnd: () => void,
+  onTrackEnd: (reason?: PlayerNextReason) => void,
   options?: {
     /** Called when local stall recovery starts attempt #N (e.g. to request a fresh stream URL on attempt >= 2). */
     onStallReload?: (attempt: number) => void
@@ -177,7 +177,7 @@ export function useHowl(
 
             console.warn('Playback stalled after local recovery attempts, skipping track')
             toast.error('播放中断，已跳到下一首')
-            onTrackEnd()
+            onTrackEnd('stall_skip')
             return
           }
         }
@@ -357,7 +357,7 @@ export function useHowl(
             if (howlRef.current !== player) return
             usePlayerStore.getState().setIsPlaying(false)
             stopTimeUpdate()
-            onTrackEnd()
+            onTrackEnd('track_end')
           },
           onTimeUpdate: (currentTime) => {
             if (howlRef.current !== player) return
@@ -393,7 +393,7 @@ export function useHowl(
             retryRef.current = false
             console.error('Audio load error (after retry):', err?.message ?? err?.code)
             toast.error(`「${trackTitleRef.current}」加载失败，已跳到下一首`)
-            onTrackEnd()
+            onTrackEnd('load_error')
           },
           onPlayError: (err) => {
             if (howlRef.current !== player) return
@@ -443,7 +443,7 @@ export function useHowl(
                 if (howlRef.current !== player || playStartedRef.current) return
                 console.warn('Audio unlock timeout, skipping track')
                 toast.error('播放失败，已跳到下一首')
-                onTrackEnd()
+                onTrackEnd('unlock_timeout')
               }, PLAY_ERROR_TIMEOUT_MS)
             }
           },

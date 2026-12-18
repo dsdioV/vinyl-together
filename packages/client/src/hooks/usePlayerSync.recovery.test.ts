@@ -162,7 +162,10 @@ describe('usePlayerSync stale stream & dead-player recovery', () => {
     })
 
     expect(deadHandle.play).not.toHaveBeenCalled()
-    expect(mockSocket.emit).toHaveBeenCalledWith(EVENTS.PLAYER_SYNC_REQUEST, { refreshStream: true })
+    expect(mockSocket.emit).toHaveBeenCalledWith(EVENTS.PLAYER_SYNC_REQUEST, {
+      refreshStream: true,
+      reason: 'resume_unusable',
+    })
   })
 
   it('reloads via onSyncTrack when PLAYER_SYNC_RESPONSE returns a refreshed streamUrl for the same track', () => {

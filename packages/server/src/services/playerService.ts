@@ -586,7 +586,13 @@ async function _playTrackInRoom(
   // 通知大厅用户当前播放曲目变化
   broadcastRoomList(io)
 
-  logger.info(`Playing: ${resolved.title} in room ${roomId}`, { roomId })
+  logger.info(`Playing: ${resolved.title} in room ${roomId}`, {
+    roomId,
+    trackId: resolved.id,
+    title: resolved.title,
+    source: resolved.source,
+    startTime: requestedStart,
+  })
 
   // 后台预取下一首（不 await、不阻塞、不进 play mutex），见 prefetchNextTrack 注释
   prefetchNextTrack(roomId)
@@ -717,16 +723,36 @@ const streamRefreshCooldown = new Map<string, number>()
  */
 export async function refreshCurrentTrackStreamUrl(
   roomId: string,
-  options?: { force?: boolean },
+  options?: { force?: boolean; reason?: string; requestedBy?: string },
 ): Promise<Track | null> {
   const room = roomRepo.get(roomId)
   const expectedTrack = room?.currentTrack
   if (!room || !expectedTrack || !expectedTrack.urlId) return null
-  if (!REFRESHABLE_DIRECT_STREAM_SOURCES.has(expectedTrack.source)) return null
+  const reason = options?.reason ?? 'unspecified'
+  const baseLog = {
+    roomId,
+    trackId: expectedTrack.id,
+    title: expectedTrack.title,
+    source: expectedTrack.source,
+    reason,
+    ...(options?.requestedBy ? { userId: options.requestedBy } : {}),
+  }
+  if (!REFRESHABLE_DIRECT_STREAM_SOURCES.has(expectedTrack.source)) {
+    if (options?.reason) {
+      logger.info(`Stream URL refresh skipped (non-refreshable source) for "${expectedTrack.title}"`, baseLog)
+    }
+    return null
+  }
 
   const now = Date.now()
   const cooldownUntil = streamRefreshCooldown.get(roomId) ?? 0
-  if (!options?.force && now < cooldownUntil) return null
+  if (!options?.force && now < cooldownUntil) {
+    logger.info(`Stream URL refresh skipped (cooldown) for "${expectedTrack.title}"`, {
+      ...baseLog,
+      cooldownRemainingMs: cooldownUntil - now,
+    })
+    return null
+  }
   streamRefreshCooldown.set(roomId, now + STREAM_REFRESH_COOLDOWN_MS)
 
   const onlineSource = expectedTrack.source as MusicSource
@@ -741,12 +767,16 @@ export async function refreshCurrentTrackStreamUrl(
       }),
     )
     if (!outcome.ok || !outcome.value.url) {
-      logger.warn(`refreshCurrentTrackStreamUrl: unable to refresh "${expectedTrack.title}"`, { roomId })
+      logger.warn(`refreshCurrentTrackStreamUrl: unable to refresh "${expectedTrack.title}"`, {
+        ...baseLog,
+        outcome: outcome.ok ? (outcome.value.reason ?? 'empty_url') : 'timeout',
+      })
       return null
     }
 
     // 防止等待期间房主已经切歌/清空房间，旧响应不能覆盖新曲目
     if (roomRepo.get(roomId) !== room || room.currentTrack !== expectedTrack) {
+      logger.info(`Stream URL refresh discarded (track changed) for "${expectedTrack.title}"`, baseLog)
       return null
     }
 
@@ -766,20 +796,21 @@ export async function refreshCurrentTrackStreamUrl(
     const queueIndex = room.queue.findIndex((t) => t.id === updated.id)
     if (queueIndex >= 0) room.queue[queueIndex] = updated
     notifyRoomStateDirty()
-    logger.info(`Refreshed stream URL for "${updated.title}" in room ${roomId}`, { roomId })
+    logger.info(`Refreshed stream URL for "${updated.title}" in room ${roomId}`, baseLog)
     return updated
   } catch (err) {
     logger.warn(`refreshCurrentTrackStreamUrl failed for "${expectedTrack.title}"`, {
-      roomId,
+      ...baseLog,
       error: String(err).slice(0, 150),
     })
     return null
   }
 }
 
-export async function resumeTrack(io: TypedServer, roomId: string, _initiatorSocket?: TypedSocket): Promise<void> {
+export async function resumeTrack(io: TypedServer, roomId: string, initiatorSocket?: TypedSocket): Promise<void> {
   const room = roomRepo.get(roomId)
   if (!room || !room.currentTrack) return
+  const initiatorUserId = initiatorSocket ? roomRepo.getSocketMapping(initiatorSocket.id)?.userId : undefined
 
   let refreshedTrack: Track | undefined
 
@@ -808,13 +839,19 @@ export async function resumeTrack(io: TypedServer, roomId: string, _initiatorSoc
   // previously resolved URL expired or after a server restart where ephemeral
   // stream URLs were stripped from the persisted snapshot.
   if (!room.currentTrack.streamUrl) {
-    logger.warn(`resumeTrack: currentTrack "${room.currentTrack.title}" has no streamUrl — re-resolving`, { roomId })
+    logger.warn(`resumeTrack: currentTrack "${room.currentTrack.title}" has no streamUrl — re-resolving`, {
+      roomId,
+      trackId: room.currentTrack.id,
+      title: room.currentTrack.title,
+      source: room.currentTrack.source,
+      ...(initiatorUserId ? { userId: initiatorUserId } : {}),
+    })
     const savedTime = room.playState.currentTime
     const ok = await playTrackInRoom(io, roomId, room.currentTrack, { startTime: savedTime })
     if (!ok) {
       // Re-resolution also failed — skip to next track to unstick the room
       logger.warn(`resumeTrack: re-resolution failed, skipping to next track`, { roomId })
-      await playNextTrackInRoom(io, roomId, room.playMode, { skipDebounce: true })
+      await playNextTrackInRoom(io, roomId, room.playMode, { skipDebounce: true, reason: 'resume_resolve_failed' })
     }
     return
   }
@@ -828,7 +865,11 @@ export async function resumeTrack(io: TypedServer, roomId: string, _initiatorSoc
   if (room.currentTrack.source !== 'local' && (wasAlreadyPlaying || pausedLongEnough)) {
     const expectedTrack = room.currentTrack
     const expectedPlayState = room.playState
-    const refreshed = await refreshCurrentTrackStreamUrl(roomId)
+    const refreshReason = wasAlreadyPlaying ? 'resume_while_playing' : 'resume_after_long_pause'
+    const refreshed = await refreshCurrentTrackStreamUrl(roomId, {
+      reason: refreshReason,
+      requestedBy: initiatorUserId,
+    })
     if (
       roomRepo.get(roomId) !== room ||
       room.playState !== expectedPlayState ||
@@ -956,6 +997,7 @@ export function playNextTrackInRoom(
     currentAlreadyRemoved?: boolean
     skipHistory?: boolean
     stopBeforeResolve?: boolean
+    reason?: string
   },
 ): Promise<void> {
   return withPlayMutex(roomId, async () => {
@@ -963,6 +1005,11 @@ export function playNextTrackInRoom(
     // Prevents concurrent _playTrackInRoom calls when stream URL resolution
     // takes longer than the debounce window (500ms).
     if (!options?.skipDebounce && nextAdvancing.has(roomId)) {
+      logger.info('Skipped duplicate PLAYER_NEXT', {
+        roomId,
+        droppedBy: 'advancing',
+        reason: options?.reason ?? 'unspecified',
+      })
       return
     }
 
@@ -970,6 +1017,11 @@ export function playNextTrackInRoom(
       // Still update the timestamp so a normal NEXT right after is debounced
       lastNextTimestamp.set(roomId, Date.now())
     } else if (_isNextDebounced(roomId)) {
+      logger.info('Skipped duplicate PLAYER_NEXT', {
+        roomId,
+        droppedBy: 'debounce',
+        reason: options?.reason ?? 'unspecified',
+      })
       return
     }
 

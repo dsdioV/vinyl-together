@@ -14,6 +14,8 @@ import {
   lyricCandidatesQuerySchema,
   lyricMatchQuerySchema,
   lyricQuerySchema,
+  playerNextSchema,
+  playerSyncRequestSchema,
   playlistQuerySchema,
   playlistSearchQuerySchema,
   queueAddBatchSchema,
@@ -427,5 +429,28 @@ describe('lyric query and matching schemas', () => {
       excludeSource: 'youtube',
     })
     expect(lyricMatchQuerySchema.safeParse({ title: '童年', excludeSource: 'lrclib' }).success).toBe(false)
+  })
+})
+
+describe('playback diagnostic reason schemas', () => {
+  it('accepts omitted or valid playerNextSchema reasons for backwards compatibility', () => {
+    expect(playerNextSchema.parse(undefined)).toBeUndefined()
+    expect(playerNextSchema.parse({})).toEqual({})
+    for (const reason of ['manual', 'track_end', 'stall_skip', 'load_error', 'unlock_timeout'] as const) {
+      expect(playerNextSchema.parse({ reason })).toEqual({ reason })
+    }
+    expect(playerNextSchema.safeParse({ reason: 'unknown_reason' }).success).toBe(false)
+  })
+
+  it('accepts omitted or valid playerSyncRequestSchema refresh reasons', () => {
+    expect(playerSyncRequestSchema.parse(undefined)).toBeUndefined()
+    expect(playerSyncRequestSchema.parse({ refreshStream: true })).toEqual({ refreshStream: true })
+    for (const reason of ['stall_reload', 'resume_unusable', 'reconcile_retry'] as const) {
+      expect(playerSyncRequestSchema.parse({ refreshStream: true, reason })).toEqual({
+        refreshStream: true,
+        reason,
+      })
+    }
+    expect(playerSyncRequestSchema.safeParse({ refreshStream: true, reason: 'invalid' }).success).toBe(false)
   })
 })

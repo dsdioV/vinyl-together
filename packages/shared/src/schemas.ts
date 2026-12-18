@@ -92,9 +92,32 @@ export const playerSyncSchema = z.object({
   hostServerTime: z.number().finite().positive().optional(),
 })
 
+export const playerNextReasonSchema = z.enum([
+  'manual',
+  'track_end',
+  'stall_skip',
+  'load_error',
+  'unlock_timeout',
+])
+export type PlayerNextReason = z.infer<typeof playerNextReasonSchema>
+
+export const playerNextSchema = z
+  .object({
+    reason: playerNextReasonSchema.optional(),
+  })
+  .optional()
+
+export const playerSyncRefreshReasonSchema = z.enum([
+  'stall_reload',
+  'resume_unusable',
+  'reconcile_retry',
+])
+export type PlayerSyncRefreshReason = z.infer<typeof playerSyncRefreshReasonSchema>
+
 export const playerSyncRequestSchema = z
   .object({
     refreshStream: z.boolean().optional(),
+    reason: playerSyncRefreshReasonSchema.optional(),
   })
   .optional()
 
