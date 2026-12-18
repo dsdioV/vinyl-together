@@ -126,7 +126,6 @@ packages/
 
 | 库                                                                                            | 说明               |
 | --------------------------------------------------------------------------------------------- | ------------------ |
-| [Howler.js](https://github.com/goldfire/howler.js)                                            | Web 音频播放       |
 | [Apple Music-like Lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics)                | 歌词组件 (GPL-3.0) |
 | [Meting](https://github.com/metowolf/Meting)                                                  | 多平台音乐 API     |
 | [NeteaseCloudMusicApi Enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) | 网易云音乐 API     |

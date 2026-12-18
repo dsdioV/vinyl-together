@@ -37,8 +37,8 @@ interface MediaSessionControls {
  * it's disabled in the first place).
  *
  * Requirements:
- * - A real `<audio>` / `<video>` element must be playing. Howler runs
- *   with `html5: true`, which satisfies this.
+ * - A real `<audio>` / `<video>` element must be playing. `persistentAudio`
+ *   reuses a single HTMLAudioElement, which satisfies this.
  * - First playback must come from a user gesture (autoplay policy);
  *   media keys work freely after that.
  */

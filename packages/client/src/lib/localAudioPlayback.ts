@@ -3,26 +3,7 @@ import type { LocalAudioAsset, Track } from '@music-together/shared'
 const ACCESS_REFRESH_MARGIN_MS = 60_000
 
 /**
- * Howler pairs `format[n]` with `src[n]`; it does not treat the array as a
- * list of codec fallbacks. Local media has exactly one signed URL, so report
- * the format of the selected server-generated variant explicitly.
- */
-export function getHowlSourceFormats(
-  track: Pick<Track, 'source' | 'fallbackStreamUrl'>,
-  usingFallback: boolean,
-): string[] {
-  if (track.source === 'local') {
-    return [usingFallback ? 'mp3' : track.fallbackStreamUrl ? 'flac' : 'mp3']
-  }
-  // Online providers also expose a single extensionless URL. `format` only
-  // gates whether Howler selects that URL; HTMLAudio determines the actual
-  // codec from the response. MP3 is the broadest safe capability gate and
-  // avoids rejecting the URL solely because a WebView lacks FLAC support.
-  return ['mp3']
-}
-
-/**
- * Decide whether resume must replace the loaded Howl with a freshly signed
+ * Decide whether resume must replace the loaded track with a freshly signed
  * local track. The URL must remain valid for the rest of the recording, not
  * merely at the instant playback resumes.
  */

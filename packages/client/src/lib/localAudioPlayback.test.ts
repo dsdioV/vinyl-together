@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LocalAudioAsset, Track } from '@music-together/shared'
 import {
-  getHowlSourceFormats,
   mergeLocalAudioAssetMetadata,
   shouldReloadLocalAudioOnResume,
 } from './localAudioPlayback'
@@ -22,22 +21,6 @@ function localTrack(expiresAt?: number): Track {
     localAudioAccessExpiresAt: expiresAt,
   }
 }
-
-describe('getHowlSourceFormats', () => {
-  it('marks a lossless local primary as FLAC and its compatibility variant as MP3', () => {
-    const track = { source: 'local' as const, fallbackStreamUrl: '/fallback' }
-    expect(getHowlSourceFormats(track, false)).toEqual(['flac'])
-    expect(getHowlSourceFormats(track, true)).toEqual(['mp3'])
-  })
-
-  it('marks a local track without a fallback as MP3', () => {
-    expect(getHowlSourceFormats({ source: 'local' }, false)).toEqual(['mp3'])
-  })
-
-  it('uses the broad MP3 capability gate for an extensionless online URL', () => {
-    expect(getHowlSourceFormats({ source: 'netease' }, false)).toEqual(['mp3'])
-  })
-})
 
 describe('shouldReloadLocalAudioOnResume', () => {
   it('keeps a loaded URL that remains valid through the rest of the recording', () => {

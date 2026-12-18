@@ -126,7 +126,6 @@ packages/
 
 | Library                                                                                       | Description                |
 | --------------------------------------------------------------------------------------------- | -------------------------- |
-| [Howler.js](https://github.com/goldfire/howler.js)                                            | Web audio playback         |
 | [Apple Music-like Lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics)                | Lyrics component (GPL-3.0) |
 | [Meting](https://github.com/metowolf/Meting)                                                  | Multi-platform music API   |
 | [NeteaseCloudMusicApi Enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) | NetEase Cloud Music API    |
