@@ -514,6 +514,34 @@ export class PlaylistSearchLimitError extends Error {
   }
 }
 
+export class SearchUpstreamError extends Error {
+  readonly code = 'SEARCH_UPSTREAM_FAILED'
+
+  constructor(
+    readonly source: MusicSource,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'SearchUpstreamError'
+  }
+}
+
+export interface SearchOptions {
+  /** 为 true 时，所有上游搜索通道均失败或超时时抛出 SearchUpstreamError，而非静默返回空数组。 */
+  throwOnUpstreamFailure?: boolean
+}
+
+const SEARCH_SOURCE_LABEL: Record<MusicSource, string> = {
+  netease: '网易云音乐',
+  tencent: 'QQ 音乐',
+  kugou: '酷狗音乐',
+  bilibili: 'Bilibili',
+  bandcamp: 'Bandcamp',
+  youtube: 'YouTube',
+}
+
+type TencentSearchAttempt<T> = { ok: true; items: T[] } | { ok: false }
+
 // ---------------------------------------------------------------------------
 // TrackMeta — Track without per-instance fields (id, requestedBy)
 // ---------------------------------------------------------------------------
@@ -940,28 +968,114 @@ export class MusicProvider {
    */
   /**
    * Search Tencent (QQ 音乐). 主路径为新版 Desktop API（明文 musicu.fcg）；
-   * 海外 IP 被 500001 风控时依次降级到签名版 musics.fcg 和旧版 Web 搜索接口
-   *（client_search_cp，海外 IP 实测可用），与网易云 song_url_v1 → song_url_match 同级 fallback。
+   * 海外 IP 被风控时依次降级到签名版 musics.fcg、旧版 Web 搜索接口（client_search_cp），
+   * 若三条直连通道全部失败或超时，则尝试通过已开启的 QQ 音乐浏览器中继兜底。
    */
-  private async searchTencent(keyword: string, limit = 20, page = 1): Promise<Track[]> {
+  private async searchTencent(
+    keyword: string,
+    limit = 20,
+    page = 1,
+    options?: SearchOptions,
+  ): Promise<Track[]> {
     // Early Exit: empty keyword
     if (!keyword.trim()) return []
 
     const desktop = await this.searchTencentDesktop(keyword, limit, page)
-    if (desktop.length > 0) return desktop
+    if (desktop.ok && desktop.items.length > 0) return desktop.items
 
     const signed = await this.searchTencentSigned(keyword, limit, page)
-    if (signed.length > 0) return signed
+    if (signed.ok && signed.items.length > 0) return signed.items
 
     const legacy = await this.searchTencentLegacy(keyword, limit, page)
-    if (legacy.length > 0) return legacy
+    if (legacy.ok && legacy.items.length > 0) return legacy.items
+
+    // 主通道（Desktop）正常返回 0 条结果时，视为真的没有匹配曲目，不触发中继也不报错；
+    // 若主通道本身已超时或被风控（如 code 2001/500001），即使签名/旧版接口返回空列表，
+    // 也可能是同 IP 软限流导致，继续走浏览器中继兜底并向上游暴露故障。
+    if (desktop.ok) {
+      return []
+    }
+
+    const relayed = await this.searchTencentViaRelay(keyword, limit, page)
+    if (relayed.ok) return relayed.items
 
     logger.warn(`Tencent search exhausted all sources for "${keyword}"`)
+    if (options?.throwOnUpstreamFailure) {
+      throw new SearchUpstreamError('tencent', 'QQ 音乐搜索暂时不可用，请稍后重试')
+    }
     return []
   }
 
+  /**
+   * 通过已开启的 QQ 音乐浏览器中继发起 DoSearchForQQMusicDesktop JSONP 搜索。
+   * searchType: 0=单曲, 2=专辑, 3=歌单。
+   */
+  private async requestTencentSearchViaRelay(
+    keyword: string,
+    limit: number,
+    page: number,
+    searchType: 0 | 2 | 3,
+  ): Promise<Record<string, any> | null> {
+    if (!this.qqRelayRequester) return null
+    try {
+      const payload = {
+        comm: {
+          ct: '6',
+          cv: '80600',
+          tmeAppID: 'qqmusic',
+        },
+        req_0: {
+          module: 'music.search.SearchCgiService',
+          method: 'DoSearchForQQMusicDesktop',
+          param: {
+            num_per_page: limit,
+            page_num: page,
+            search_type: searchType,
+            query: keyword,
+            grp: 1,
+          },
+        },
+      }
+      const callback = `__vinylQqRelay_${customAlphabet(RELAY_CALLBACK_ALPHABET, 12)()}`
+      const url = `https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&callback=${callback}&data=${encodeURIComponent(JSON.stringify(payload))}`
+      const data = await withTimeout(this.qqRelayRequester(url), 12_000)
+      if (!data || typeof data !== 'object') {
+        logger.warn(`Tencent search relay returned no data (type=${searchType}) for "${keyword}"`)
+        return null
+      }
+      const req0 = (data as Record<string, any>).req_0
+      if (req0?.code !== 0 || !req0?.data?.body) {
+        logger.warn(`Tencent search relay failed (type=${searchType}): code ${req0?.code}`)
+        return null
+      }
+      return req0.data.body as Record<string, any>
+    } catch (err) {
+      logger.error(`Tencent search relay failed (type=${searchType}):`, err)
+      return null
+    }
+  }
+
+  private async searchTencentViaRelay(
+    keyword: string,
+    limit: number,
+    page: number,
+  ): Promise<TencentSearchAttempt<Track>> {
+    const body = await this.requestTencentSearchViaRelay(keyword, limit, page, 0)
+    const list = body?.song?.list
+    if (!Array.isArray(list)) return { ok: false }
+    if (list.length === 0) return { ok: true, items: [] }
+    return {
+      ok: true,
+      items: this.completeTencentSearch(keyword, this.tencentSearchSongsToTracks(list), 'relay'),
+    }
+  }
+
   /** 新版 Desktop 搜索（明文 musicu.fcg）。 */
-  private async searchTencentDesktop(keyword: string, limit: number, page: number): Promise<Track[]> {
+  private async searchTencentDesktop(
+    keyword: string,
+    limit: number,
+    page: number,
+  ): Promise<TencentSearchAttempt<Track>> {
     try {
       const url = 'https://u.y.qq.com/cgi-bin/musicu.fcg'
       const payload = {
@@ -997,24 +1111,33 @@ export class MusicProvider {
 
       if (!response) {
         logger.warn(`Tencent search timeout for "${keyword}"`)
-        return []
+        return { ok: false }
       }
 
       const result = response['music.search.SearchCgiService.DoSearchForQQMusicDesktop']
-      if (result?.code !== 0 || !result?.data?.body?.song?.list) {
+      const list = result?.data?.body?.song?.list
+      if (result?.code !== 0 || !Array.isArray(list)) {
         logger.warn(`Tencent search failed: code ${result?.code}`)
-        return []
+        return { ok: false }
       }
 
-      return this.completeTencentSearch(keyword, this.tencentSearchSongsToTracks(result.data.body.song.list), 'desktop')
+      if (list.length === 0) return { ok: true, items: [] }
+      return {
+        ok: true,
+        items: this.completeTencentSearch(keyword, this.tencentSearchSongsToTracks(list), 'desktop'),
+      }
     } catch (error) {
       logger.error('Tencent search failed:', error)
-      return []
+      return { ok: false }
     }
   }
 
   /** 签名版搜索（musics.fcg，海外 IP 明文接口被风控时仍可发起请求）。 */
-  private async searchTencentSigned(keyword: string, limit: number, page: number): Promise<Track[]> {
+  private async searchTencentSigned(
+    keyword: string,
+    limit: number,
+    page: number,
+  ): Promise<TencentSearchAttempt<Track>> {
     try {
       const response = await this.signedTencentRequest({
         module: 'music.search.SearchCgiService',
@@ -1027,20 +1150,32 @@ export class MusicProvider {
           grp: 1,
         },
       })
+      const reqCode = response?.req?.code
       const songList = response?.req?.data?.body?.song?.list
-      if (!Array.isArray(songList) || songList.length === 0) {
-        logger.warn(`Tencent signed search returned empty for "${keyword}"`)
-        return []
+      if ((reqCode !== undefined && reqCode !== 0) || !Array.isArray(songList)) {
+        logger.warn(`Tencent signed search failed for "${keyword}": code ${reqCode}`)
+        return { ok: false }
       }
-      return this.completeTencentSearch(keyword, this.tencentSearchSongsToTracks(songList), 'signed')
+      if (songList.length === 0) {
+        logger.warn(`Tencent signed search returned empty for "${keyword}"`)
+        return { ok: true, items: [] }
+      }
+      return {
+        ok: true,
+        items: this.completeTencentSearch(keyword, this.tencentSearchSongsToTracks(songList), 'signed'),
+      }
     } catch (err) {
       logger.error('Tencent signed search failed:', err)
-      return []
+      return { ok: false }
     }
   }
 
   /** 旧版 Web 搜索（client_search_cp，海外 IP 实测可用）。 */
-  private async searchTencentLegacy(keyword: string, limit: number, page: number): Promise<Track[]> {
+  private async searchTencentLegacy(
+    keyword: string,
+    limit: number,
+    page: number,
+  ): Promise<TencentSearchAttempt<Track>> {
     try {
       const url = `https://c.y.qq.com/soso/fcgi-bin/client_search_cp?format=json&p=${page}&n=${limit}&w=${encodeURIComponent(keyword)}&aggr=1&lossless=1&cr=1&new_json=1`
       const response = await withTimeout(
@@ -1051,15 +1186,27 @@ export class MusicProvider {
           },
         }).then((res) => res.json() as Promise<Record<string, any>>),
       )
-      const songList = (response as any)?.data?.song?.list
-      if (!Array.isArray(songList) || songList.length === 0) {
-        logger.warn(`Tencent legacy search returned empty for "${keyword}"`)
-        return []
+      if (!response) {
+        logger.warn(`Tencent legacy search timeout for "${keyword}"`)
+        return { ok: false }
       }
-      return this.completeTencentSearch(keyword, this.tencentSearchSongsToTracks(songList), 'legacy')
+      const legacyCode = (response as any)?.code
+      const songList = (response as any)?.data?.song?.list
+      if ((legacyCode !== undefined && legacyCode !== 0) || !Array.isArray(songList)) {
+        logger.warn(`Tencent legacy search failed for "${keyword}": code ${legacyCode}`)
+        return { ok: false }
+      }
+      if (songList.length === 0) {
+        logger.warn(`Tencent legacy search returned empty for "${keyword}"`)
+        return { ok: true, items: [] }
+      }
+      return {
+        ok: true,
+        items: this.completeTencentSearch(keyword, this.tencentSearchSongsToTracks(songList), 'legacy'),
+      }
     } catch (err) {
       logger.error('Tencent legacy search failed:', err)
-      return []
+      return { ok: false }
     }
   }
 
@@ -1101,6 +1248,7 @@ export class MusicProvider {
     keyword: string,
     limit = 20,
     page = 1,
+    options?: SearchOptions,
   ): Promise<import('@music-together/shared').Playlist[]> {
     if (!keyword.trim()) return []
     if (source === 'bilibili') return []
@@ -1110,13 +1258,21 @@ export class MusicProvider {
     try {
       if (source === 'tencent') {
         const desktop = await this.searchTencentAlbumDesktop(keyword, limit, page)
-        if (desktop.length > 0) return desktop
+        if (desktop.ok && desktop.items.length > 0) return desktop.items
 
         // 海外 IP 桌面专辑搜索被风控/返回空时，综合搜索（SearchAdaptor.do_search_v2）实测可用
         const general = await this.searchTencentAlbumGeneral(keyword, limit, page)
-        if (general.length > 0) return general
+        if (general.ok && general.items.length > 0) return general.items
+
+        if (desktop.ok || general.ok) return []
+
+        const relayed = await this.searchTencentAlbumViaRelay(keyword, limit, page)
+        if (relayed.ok) return relayed.items
 
         logger.warn(`Tencent album search exhausted all sources for "${keyword}"`)
+        if (options?.throwOnUpstreamFailure) {
+          throw new SearchUpstreamError('tencent', 'QQ 音乐搜索暂时不可用，请稍后重试')
+        }
         return []
       }
 
@@ -1164,7 +1320,11 @@ export class MusicProvider {
 
       return []
     } catch (err) {
+      if (err instanceof SearchUpstreamError) throw err
       logger.error(`Search album failed for ${source}:`, err)
+      if (options?.throwOnUpstreamFailure) {
+        throw new SearchUpstreamError(source, `${SEARCH_SOURCE_LABEL[source]}搜索暂时不可用，请稍后重试`)
+      }
       return []
     }
   }
@@ -1177,6 +1337,7 @@ export class MusicProvider {
     keyword: string,
     limit = 20,
     page = 1,
+    options?: SearchOptions,
   ): Promise<import('@music-together/shared').Playlist[]> {
     if (!keyword.trim()) return []
     if (source === 'bilibili' || source === 'bandcamp') return []
@@ -1185,13 +1346,21 @@ export class MusicProvider {
     try {
       if (source === 'tencent') {
         const desktop = await this.searchTencentPlaylistDesktop(keyword, limit, page)
-        if (desktop.length > 0) return desktop
+        if (desktop.ok && desktop.items.length > 0) return desktop.items
 
         // 海外 IP 桌面歌单搜索为空，综合搜索的 item_songlist 实测可用
         const general = await this.searchTencentPlaylistGeneral(keyword, limit, page)
-        if (general.length > 0) return general
+        if (general.ok && general.items.length > 0) return general.items
+
+        if (desktop.ok || general.ok) return []
+
+        const relayed = await this.searchTencentPlaylistViaRelay(keyword, limit, page)
+        if (relayed.ok) return relayed.items
 
         logger.warn(`Tencent playlist search exhausted all sources for "${keyword}"`)
+        if (options?.throwOnUpstreamFailure) {
+          throw new SearchUpstreamError('tencent', 'QQ 音乐搜索暂时不可用，请稍后重试')
+        }
         return []
       }
 
@@ -1241,9 +1410,38 @@ export class MusicProvider {
 
       return []
     } catch (err) {
+      if (err instanceof SearchUpstreamError) throw err
       logger.error(`Search playlist failed for ${source}:`, err)
+      if (options?.throwOnUpstreamFailure) {
+        throw new SearchUpstreamError(source, `${SEARCH_SOURCE_LABEL[source]}搜索暂时不可用，请稍后重试`)
+      }
       return []
     }
+  }
+
+  private mapTencentDesktopAlbums(list: any[]): import('@music-together/shared').Playlist[] {
+    return list.map((album: any) => ({
+      id: String(album.albumMID || album.albumID),
+      name: album.albumName || 'Unknown Album',
+      cover: album.albumPic || '',
+      trackCount: album.song_count || 0,
+      source: 'tencent',
+      creator: album.singerName || '',
+    }))
+  }
+
+  private async searchTencentAlbumViaRelay(
+    keyword: string,
+    limit: number,
+    page: number,
+  ): Promise<TencentSearchAttempt<import('@music-together/shared').Playlist>> {
+    const body = await this.requestTencentSearchViaRelay(keyword, limit, page, 2)
+    const list = body?.album?.list
+    if (!Array.isArray(list)) return { ok: false }
+    if (list.length > 0) {
+      logger.info(`Search album "${keyword}" on tencent (relay): ${list.length} results`)
+    }
+    return { ok: true, items: this.mapTencentDesktopAlbums(list) }
   }
 
   /** 新版 Desktop 专辑搜索（明文 musicu.fcg，search_type=2）。 */
@@ -1251,7 +1449,7 @@ export class MusicProvider {
     keyword: string,
     limit: number,
     page: number,
-  ): Promise<import('@music-together/shared').Playlist[]> {
+  ): Promise<TencentSearchAttempt<import('@music-together/shared').Playlist>> {
     try {
       const url = 'https://u.y.qq.com/cgi-bin/musicu.fcg'
       const payload = {
@@ -1275,25 +1473,19 @@ export class MusicProvider {
         }).then((res) => res.json()),
       )
 
-      if (!response) return []
+      if (!response) return { ok: false }
 
       const result = response['music.search.SearchCgiService.DoSearchForQQMusicDesktop']
-      if (result?.code !== 0 || !result?.data?.body?.album?.list) {
+      const list = result?.data?.body?.album?.list
+      if (result?.code !== 0 || !Array.isArray(list)) {
         logger.warn(`Tencent album search failed (desktop): code ${result?.code}`)
-        return []
+        return { ok: false }
       }
 
-      return result.data.body.album.list.map((album: any) => ({
-        id: String(album.albumMID || album.albumID),
-        name: album.albumName || 'Unknown Album',
-        cover: album.albumPic || '',
-        trackCount: album.song_count || 0,
-        source: 'tencent',
-        creator: album.singerName || '',
-      }))
+      return { ok: true, items: this.mapTencentDesktopAlbums(list) }
     } catch (err) {
       logger.error('Tencent album search failed (desktop):', err)
-      return []
+      return { ok: false }
     }
   }
 
@@ -1305,22 +1497,28 @@ export class MusicProvider {
     keyword: string,
     limit: number,
     page: number,
-  ): Promise<import('@music-together/shared').Playlist[]> {
+  ): Promise<TencentSearchAttempt<import('@music-together/shared').Playlist>> {
     const body = await this.searchTencentGeneralSearch(keyword, limit, page)
+    if (!body) {
+      logger.warn(`Tencent album search failed (general): "${keyword}"`)
+      return { ok: false }
+    }
     const items = body?.item_album?.items
     if (!Array.isArray(items) || items.length === 0) {
-      logger.warn(`Tencent album search failed (general): "${keyword}"`)
-      return []
+      return { ok: true, items: [] }
     }
 
-    return items.map((item: any) => ({
-      id: String(item.albummid || item.id),
-      name: item.name || 'Unknown Album',
-      cover: item.pic || '',
-      trackCount: item.song_num || 0,
-      source: 'tencent',
-      creator: item.singer_list?.[0]?.name || String(item.singer || '').replace(/<[^>]+>/g, '') || '',
-    }))
+    return {
+      ok: true,
+      items: items.map((item: any) => ({
+        id: String(item.albummid || item.id),
+        name: item.name || 'Unknown Album',
+        cover: item.pic || '',
+        trackCount: item.song_num || 0,
+        source: 'tencent',
+        creator: item.singer_list?.[0]?.name || String(item.singer || '').replace(/<[^>]+>/g, '') || '',
+      })),
+    }
   }
 
   /** 综合搜索请求（music.adaptor.SearchAdaptor / do_search_v2），返回响应 body。 */
@@ -1372,23 +1570,55 @@ export class MusicProvider {
     keyword: string,
     limit: number,
     page: number,
-  ): Promise<import('@music-together/shared').Playlist[]> {
+  ): Promise<TencentSearchAttempt<import('@music-together/shared').Playlist>> {
     const body = await this.searchTencentGeneralSearch(keyword, limit, page)
+    if (!body) {
+      logger.warn(`Tencent playlist search failed (general): "${keyword}"`)
+      return { ok: false }
+    }
     const items = body?.item_songlist?.items
     if (!Array.isArray(items) || items.length === 0) {
-      logger.warn(`Tencent playlist search failed (general): "${keyword}"`)
-      return []
+      return { ok: true, items: [] }
     }
 
-    return items.map((item: any) => ({
-      id: String(item.dissid || item.docid),
-      name: String(item.dissname || '').replace(/<[^>]+>/g, '') || 'Unknown Playlist',
-      cover: item.logo || '',
-      trackCount: item.songnum || 0,
+    return {
+      ok: true,
+      items: items.map((item: any) => ({
+        id: String(item.dissid || item.docid),
+        name: String(item.dissname || '').replace(/<[^>]+>/g, '') || 'Unknown Playlist',
+        cover: item.logo || '',
+        trackCount: item.songnum || 0,
+        source: 'tencent',
+        creator: item.nickname || '',
+        description: String(item.description || '').replace(/<[^>]+>/g, '') || '',
+      })),
+    }
+  }
+
+  private mapTencentDesktopPlaylists(list: any[]): import('@music-together/shared').Playlist[] {
+    return list.map((playlist: any) => ({
+      id: String(playlist.dissid),
+      name: playlist.dissname || 'Unknown Playlist',
+      cover: playlist.imgurl || '',
+      trackCount: playlist.song_count || 0,
       source: 'tencent',
-      creator: item.nickname || '',
-      description: String(item.description || '').replace(/<[^>]+>/g, '') || '',
+      creator: playlist.creator?.name || '',
+      description: playlist.introduction || '',
     }))
+  }
+
+  private async searchTencentPlaylistViaRelay(
+    keyword: string,
+    limit: number,
+    page: number,
+  ): Promise<TencentSearchAttempt<import('@music-together/shared').Playlist>> {
+    const body = await this.requestTencentSearchViaRelay(keyword, limit, page, 3)
+    const list = body?.songlist?.list
+    if (!Array.isArray(list)) return { ok: false }
+    if (list.length > 0) {
+      logger.info(`Search playlist "${keyword}" on tencent (relay): ${list.length} results`)
+    }
+    return { ok: true, items: this.mapTencentDesktopPlaylists(list) }
   }
 
   /** 新版 Desktop 歌单搜索（明文 musicu.fcg，search_type=3）。 */
@@ -1396,7 +1626,7 @@ export class MusicProvider {
     keyword: string,
     limit: number,
     page: number,
-  ): Promise<import('@music-together/shared').Playlist[]> {
+  ): Promise<TencentSearchAttempt<import('@music-together/shared').Playlist>> {
     try {
       const url = 'https://u.y.qq.com/cgi-bin/musicu.fcg'
       const payload = {
@@ -1420,30 +1650,29 @@ export class MusicProvider {
         }).then((res) => res.json()),
       )
 
-      if (!response) return []
+      if (!response) return { ok: false }
 
       const result = response['music.search.SearchCgiService.DoSearchForQQMusicDesktop']
-      if (result?.code !== 0 || !result?.data?.body?.songlist?.list) {
+      const list = result?.data?.body?.songlist?.list
+      if (result?.code !== 0 || !Array.isArray(list)) {
         logger.warn(`Tencent playlist search failed (desktop): code ${result?.code}`)
-        return []
+        return { ok: false }
       }
 
-      return result.data.body.songlist.list.map((playlist: any) => ({
-        id: String(playlist.dissid),
-        name: playlist.dissname || 'Unknown Playlist',
-        cover: playlist.imgurl || '',
-        trackCount: playlist.song_count || 0,
-        source: 'tencent',
-        creator: playlist.creator?.name || '',
-        description: playlist.introduction || '',
-      }))
+      return { ok: true, items: this.mapTencentDesktopPlaylists(list) }
     } catch (err) {
       logger.error('Tencent playlist search failed (desktop):', err)
-      return []
+      return { ok: false }
     }
   }
 
-  async search(source: MusicSource, keyword: string, limit = 20, page = 1): Promise<Track[]> {
+  async search(
+    source: MusicSource,
+    keyword: string,
+    limit = 20,
+    page = 1,
+    options?: SearchOptions,
+  ): Promise<Track[]> {
     const cacheKey = `${source}:${keyword}:${limit}:${page}`
 
     // Check reference index
@@ -1462,7 +1691,7 @@ export class MusicProvider {
     try {
       // QQ 音乐使用新版搜索 API (Meting API 已失效)
       if (source === 'tencent') {
-        const tracks = await this.searchTencent(keyword, limit, page)
+        const tracks = await this.searchTencent(keyword, limit, page, options)
         // Update search index (cacheKey already defined above)
         // 空结果不写索引：瞬时故障/上游空响应不应让该关键词在 TTL 内持续返回空
         if (tracks.length > 0) {
@@ -1519,6 +1748,9 @@ export class MusicProvider {
       const raw = await withTimeout(meting.search(keyword, { limit, page }))
       if (raw === null) {
         logger.warn(`Search timeout for ${source}: "${keyword}"`)
+        if (options?.throwOnUpstreamFailure) {
+          throw new SearchUpstreamError(source, `${SEARCH_SOURCE_LABEL[source]}搜索暂时不可用，请稍后重试`)
+        }
         return []
       }
 
@@ -1531,6 +1763,9 @@ export class MusicProvider {
         logger.error(`Full raw response:`, raw)
         logger.error(`Raw response type:`, typeof raw)
         logger.error(`Raw response length:`, raw?.length)
+        if (options?.throwOnUpstreamFailure) {
+          throw new SearchUpstreamError(source, `${SEARCH_SOURCE_LABEL[source]}搜索暂时不可用，请稍后重试`)
+        }
         return []
       }
 
@@ -1555,7 +1790,11 @@ export class MusicProvider {
       logger.info(`Search "${keyword}" on ${source}: ${tracks.length} results`)
       return tracks
     } catch (err) {
+      if (err instanceof SearchUpstreamError) throw err
       logger.error(`Search failed for ${source}:`, err)
+      if (options?.throwOnUpstreamFailure) {
+        throw new SearchUpstreamError(source, `${SEARCH_SOURCE_LABEL[source]}搜索暂时不可用，请稍后重试`)
+      }
       return []
     }
   }

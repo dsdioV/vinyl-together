@@ -18,7 +18,22 @@ const mocks = vi.hoisted(() => {
     }
   }
 
+  class MockSearchUpstreamError extends Error {
+    readonly code = 'SEARCH_UPSTREAM_FAILED'
+
+    constructor(
+      readonly source: string,
+      message: string,
+    ) {
+      super(message)
+      this.name = 'SearchUpstreamError'
+    }
+  }
+
   return {
+    search: vi.fn(),
+    searchAlbum: vi.fn(),
+    searchPlaylist: vi.fn(),
     getTrackById: vi.fn(),
     getPlaylistPage: vi.fn(),
     searchPlaylistTracks: vi.fn(),
@@ -28,17 +43,22 @@ const mocks = vi.hoisted(() => {
     getUserCookie: vi.fn(),
     getAnyCookie: vi.fn(),
     PlaylistSearchLimitError: MockPlaylistSearchLimitError,
+    SearchUpstreamError: MockSearchUpstreamError,
   }
 })
 
 vi.mock('../services/musicProvider.js', () => ({
   musicProvider: {
+    search: mocks.search,
+    searchAlbum: mocks.searchAlbum,
+    searchPlaylist: mocks.searchPlaylist,
     getTrackById: mocks.getTrackById,
     getPlaylistPage: mocks.getPlaylistPage,
     searchPlaylistTracks: mocks.searchPlaylistTracks,
     getLyric: mocks.getLyric,
   },
   PlaylistSearchLimitError: mocks.PlaylistSearchLimitError,
+  SearchUpstreamError: mocks.SearchUpstreamError,
 }))
 
 vi.mock('../services/lyricMatchService.js', () => ({
@@ -52,7 +72,7 @@ vi.mock('../services/authService.js', () => ({
 }))
 
 import musicRouter from './music.js'
-import { PlaylistSearchLimitError } from '../services/musicProvider.js'
+import { PlaylistSearchLimitError, SearchUpstreamError } from '../services/musicProvider.js'
 import { KugouShortCodeError } from '../services/kugouShortCodeService.js'
 import { roomRepo } from '../repositories/roomRepository.js'
 import type { RoomData } from '../repositories/types.js'
@@ -114,6 +134,20 @@ function playlistSearchUrl(params: Record<string, string | number>): string {
     Object.entries(params).map(([key, value]) => [key, String(value)]),
   )}`
 }
+
+describe('GET /search', () => {
+  it('returns 503 with SEARCH_UPSTREAM_FAILED when upstream search fails', async () => {
+    mocks.search.mockRejectedValue(new SearchUpstreamError('tencent', 'QQ 音乐搜索暂时不可用，请稍后重试'))
+
+    const response = await fetch(`${baseUrl}/search?source=tencent&keyword=still+alive&type=song`)
+    expect(response.status).toBe(503)
+    await expect(response.json()).resolves.toEqual({
+      error: 'QQ 音乐搜索暂时不可用，请稍后重试',
+      code: 'SEARCH_UPSTREAM_FAILED',
+    })
+    expect(mocks.search).toHaveBeenCalledWith('tencent', 'still alive', 20, 1, { throwOnUpstreamFailure: true })
+  })
+})
 
 describe('GET /track', () => {
   it('preserves a safe, actionable Kugou security error', async () => {

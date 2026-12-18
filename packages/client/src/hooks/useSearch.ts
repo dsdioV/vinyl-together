@@ -24,6 +24,7 @@ export function useSearch(
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
   const [hasSearched, setHasSearched] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const loadMoreAbortRef = useRef<AbortController | null>(null)
   const searchIdRef = useRef(0)
@@ -75,9 +76,11 @@ export function useSearch(
 
       setLoading(true)
       setHasSearched(true)
+      setError(null)
       fetchPage(source, trimmed, 1, controller.signal, type)
         .then((data) => {
           if (searchIdRef.current !== currentSearchId) return
+          setError(null)
           setResults(data.tracks)
           setPage(1)
           setHasMore(data.hasMore)
@@ -85,7 +88,8 @@ export function useSearch(
         .catch((err) => {
           if (err instanceof DOMException && err.name === 'AbortError') return
           if (searchIdRef.current !== currentSearchId) return
-          toast.error(`搜索失败：${err instanceof Error ? err.message : '未知错误'}`)
+          const msg = err instanceof Error && err.message ? err.message : '搜索暂时不可用，请稍后重试'
+          setError(msg)
           setResults([])
           setHasMore(false)
         })
@@ -97,6 +101,12 @@ export function useSearch(
     },
     [source, type, fetchPage],
   )
+
+  const retry = useCallback(() => {
+    if (lastKeywordRef.current) {
+      search(lastKeywordRef.current)
+    }
+  }, [search])
 
   const loadMore = useCallback(() => {
     if (loadingMore) return
@@ -134,10 +144,11 @@ export function useSearch(
     setPage(1)
     setHasMore(false)
     setHasSearched(false)
+    setError(null)
     setLoading(false)
     setLoadingMore(false)
     lastKeywordRef.current = ''
   }, [])
 
-  return { results, loading, loadingMore, hasMore, hasSearched, page, search, loadMore, resetState }
+  return { results, loading, loadingMore, hasMore, hasSearched, error, page, search, retry, loadMore, resetState }
 }

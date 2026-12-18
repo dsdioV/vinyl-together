@@ -20,7 +20,7 @@ import { usePlatformAutoSwitch } from '@/hooks/usePlatformAutoSwitch'
 import { useSocketContext } from '@/providers/socketContext'
 import { EVENTS, parseExternalPlaylistUrl } from '@music-together/shared'
 import type { MusicSource, Track, Playlist } from '@music-together/shared'
-import { Loader2, Music2, Search, ListMusic, Hash } from 'lucide-react'
+import { AlertCircle, Loader2, Music2, RefreshCw, Search, ListMusic, Hash } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useEffect } from 'react'
 import { toast } from 'sonner'
@@ -132,7 +132,7 @@ export function SearchDialog({
     fetchTrackById,
   } = usePlaylist()
 
-  const { results, loading, loadingMore, hasMore, hasSearched, search, loadMore, resetState } = useSearch(
+  const { results, loading, loadingMore, hasMore, hasSearched, error, search, retry, loadMore, resetState } = useSearch(
     source,
     searchType,
   )
@@ -628,12 +628,23 @@ export function SearchDialog({
                       }}
                       emptyIcon={<Music2 className="h-8 w-8" />}
                       emptyMessage="暂无结果，换个关键词试试"
+                      error={error}
+                      onRetry={retry}
                     />
                   ) : (
                     <div className="min-h-0 flex-1 overflow-y-auto rounded-md border p-2">
                       {loading && results.length === 0 ? (
                         <div className="flex h-full items-center justify-center">
                           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                        </div>
+                      ) : error && results.length === 0 ? (
+                        <div className="flex h-48 flex-col items-center justify-center gap-2.5 px-4 text-center text-muted-foreground">
+                          <AlertCircle className="h-8 w-8 text-amber-500" />
+                          <span className="text-sm">{error}</span>
+                          <Button variant="outline" size="sm" onClick={retry} className="gap-1.5">
+                            <RefreshCw className="h-3.5 w-3.5" />
+                            重新搜索
+                          </Button>
                         </div>
                       ) : results.length === 0 ? (
                         <div className="flex h-48 flex-col items-center justify-center gap-2 text-muted-foreground">

@@ -17,7 +17,7 @@ import {
 } from '@music-together/shared'
 import { Router, type Router as RouterType, type Request, type Response } from 'express'
 import type { ZodSchema } from 'zod'
-import { musicProvider, PlaylistSearchLimitError, BANDCAMP_UA } from '../services/musicProvider.js'
+import { musicProvider, PlaylistSearchLimitError, SearchUpstreamError, BANDCAMP_UA } from '../services/musicProvider.js'
 import { searchLyricCandidates, matchBestLyric } from '../services/lyricMatchService.js'
 import { KugouShortCodeError } from '../services/kugouShortCodeService.js'
 import * as authService from '../services/authService.js'
@@ -96,19 +96,28 @@ router.get(
   '/search',
   validated(searchQuerySchema, 'Search', async (data, _req, res) => {
     const { source, keyword, limit: pageSize, page: pageNum, type } = data
-    if (type === 'album') {
-      const albums = await musicProvider.searchAlbum(source, keyword, pageSize, pageNum)
-      res.json({ tracks: albums, page: pageNum, hasMore: albums.length >= pageSize })
-    } else if (type === 'playlist') {
-      const playlists = await musicProvider.searchPlaylist(source, keyword, pageSize, pageNum)
-      res.json({ tracks: playlists, page: pageNum, hasMore: playlists.length >= pageSize })
-    } else if (type === 'video') {
-      // 目前只有 YouTube 有「视频」检索（普通 YouTube 视频，非音乐库）
-      const tracks = source === 'youtube' ? await musicProvider.searchYouTubeVideos(keyword, pageSize) : []
-      res.json({ tracks, page: pageNum, hasMore: tracks.length >= pageSize })
-    } else {
-      const tracks = await musicProvider.search(source, keyword, pageSize, pageNum)
-      res.json({ tracks, page: pageNum, hasMore: tracks.length >= pageSize })
+    const searchOptions = { throwOnUpstreamFailure: true }
+    try {
+      if (type === 'album') {
+        const albums = await musicProvider.searchAlbum(source, keyword, pageSize, pageNum, searchOptions)
+        res.json({ tracks: albums, page: pageNum, hasMore: albums.length >= pageSize })
+      } else if (type === 'playlist') {
+        const playlists = await musicProvider.searchPlaylist(source, keyword, pageSize, pageNum, searchOptions)
+        res.json({ tracks: playlists, page: pageNum, hasMore: playlists.length >= pageSize })
+      } else if (type === 'video') {
+        // 目前只有 YouTube 有「视频」检索（普通 YouTube 视频，非音乐库）
+        const tracks = source === 'youtube' ? await musicProvider.searchYouTubeVideos(keyword, pageSize) : []
+        res.json({ tracks, page: pageNum, hasMore: tracks.length >= pageSize })
+      } else {
+        const tracks = await musicProvider.search(source, keyword, pageSize, pageNum, searchOptions)
+        res.json({ tracks, page: pageNum, hasMore: tracks.length >= pageSize })
+      }
+    } catch (err) {
+      if (err instanceof SearchUpstreamError) {
+        res.status(503).json({ error: err.message, code: err.code })
+        return
+      }
+      throw err
     }
   }),
 )

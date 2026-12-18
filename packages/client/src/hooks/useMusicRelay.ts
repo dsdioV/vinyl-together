@@ -46,7 +46,7 @@ function jsonpRequest(url: string, callbackName: string, timeoutMs = RELAY_TIMEO
 
 /**
  * QQ 音乐浏览器中继：监听服务端的中继请求，用本浏览器代为执行 JSONP 请求。
- * 仅处理白名单内的 QQ 播放链接接口；响应回传后由服务端校验，本端不缓存数据。
+ * 仅处理白名单内的 QQ 音乐接口（播放链接与搜索兜底）；响应回传后由服务端校验，本端不缓存数据。
  */
 export function useMusicRelay() {
   const { socket } = useSocketContext()

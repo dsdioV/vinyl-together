@@ -1,8 +1,9 @@
+import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import type { Track } from '@music-together/shared'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { Loader2, Music2 } from 'lucide-react'
+import { AlertCircle, Loader2, Music2, RefreshCw } from 'lucide-react'
 import React, { forwardRef, useEffect, useImperativeHandle, useState } from 'react'
 import { TrackListItem } from './TrackListItem'
 
@@ -21,6 +22,8 @@ export interface VirtualTrackListProps {
   onArtistClick?: (artist: string) => void
   emptyIcon?: React.ReactNode
   emptyMessage?: string
+  error?: string | null
+  onRetry?: () => void
   rowHeight?: number
   overscan?: number
   className?: string
@@ -57,6 +60,8 @@ export const VirtualTrackList = forwardRef<VirtualTrackListRef, VirtualTrackList
     onArtistClick,
     emptyIcon,
     emptyMessage = '暂无内容',
+    error,
+    onRetry,
     rowHeight = 52,
     overscan = 5,
     className,
@@ -97,6 +102,24 @@ export const VirtualTrackList = forwardRef<VirtualTrackListRef, VirtualTrackList
           {Array.from({ length: 5 }).map((_, i) => (
             <TrackSkeleton key={i} />
           ))}
+        </div>
+      </div>
+    )
+  }
+
+  // Upstream error state (distinct from genuine 0 results)
+  if (error && tracks.length === 0) {
+    return (
+      <div className={cn('min-h-0 flex-1 overflow-y-auto rounded-md border', className)}>
+        <div className="flex h-48 flex-col items-center justify-center gap-2.5 px-4 text-center text-muted-foreground">
+          <AlertCircle className="h-8 w-8 text-amber-500" />
+          <span className="text-sm">{error}</span>
+          {onRetry && (
+            <Button variant="outline" size="sm" onClick={onRetry} className="gap-1.5">
+              <RefreshCw className="h-3.5 w-3.5" />
+              重新搜索
+            </Button>
+          )}
         </div>
       </div>
     )
