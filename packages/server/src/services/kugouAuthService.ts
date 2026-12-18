@@ -101,7 +101,7 @@ const MID = calculateMid(GUID)
 // HTTP request helper
 // ---------------------------------------------------------------------------
 
-interface KugouRequestConfig {
+export interface KugouRequestConfig {
   baseURL: string
   url: string
   method?: 'GET' | 'POST'
@@ -114,14 +114,14 @@ interface KugouRequestConfig {
 }
 
 /** Kugou API response (loosely typed — external API). */
-interface KugouApiResponse {
+export interface KugouApiResponse {
   status?: number
   error_code?: number
   data?: Record<string, unknown> | any[]
   [key: string]: unknown
 }
 
-async function kugouRequest(config: KugouRequestConfig): Promise<KugouApiResponse> {
+export async function kugouRequest(config: KugouRequestConfig): Promise<KugouApiResponse> {
   const clienttime = Math.floor(Date.now() / 1000)
   const dfid = config.cookie?.dfid || '-'
   const method = config.method || 'GET'

@@ -10,14 +10,18 @@ import {
   playlistSearchQuerySchema,
   trackQuerySchema,
   defaultQueueTracksQuerySchema,
+  discoverQuerySchema,
+  similarTracksQuerySchema,
   sanitizeCoverProxyUrl,
   type DefaultQueueTrackRef,
   type LyricSource,
   type MusicSource,
+  type Track,
 } from '@music-together/shared'
 import { Router, type Router as RouterType, type Request, type Response } from 'express'
 import type { ZodSchema } from 'zod'
 import { musicProvider, PlaylistSearchLimitError, SearchUpstreamError, BANDCAMP_UA } from '../services/musicProvider.js'
+import { getDiscoverFeed, getSimilarTracks } from '../services/discoverService.js'
 import { searchLyricCandidates, matchBestLyric } from '../services/lyricMatchService.js'
 import { KugouShortCodeError } from '../services/kugouShortCodeService.js'
 import * as authService from '../services/authService.js'
@@ -91,6 +95,120 @@ function validated<T>(
     }
   }
 }
+
+router.get(
+  '/discover',
+  validated(discoverQuerySchema, 'Discover feed', async (data, req, res) => {
+    const { source, kind, roomId, refresh } = data
+    const auth = resolvePlaylistCookie(req, res, source, roomId)
+    if (!auth.authorized) return
+
+    try {
+      const result = await getDiscoverFeed({
+        source,
+        kind,
+        cookie: auth.cookie,
+        refresh,
+      })
+      res.json(result)
+    } catch (err) {
+      logger.error('Discover feed upstream failed', err, { source, kind })
+      res.status(503).json({ error: '推荐服务暂时不可用，请稍后重试' })
+    }
+  }),
+)
+
+router.get(
+  '/similar',
+  validated(similarTracksQuerySchema, 'Similar tracks', async (data, req, res) => {
+    const { source, sourceId, title, artist, roomId, scope, targets: rawTargets, refresh } = data
+
+    let neteaseCookie: string | null = null
+    const seeds: Array<{ source: Track['source']; sourceId: string; title: string; artist?: string }> = []
+    const excludeTracks: Array<{ source: Track['source']; sourceId: string; title?: string }> = []
+
+    const pushSeedUnique = (item: { source: Track['source']; sourceId: string; title: string; artist?: string }) => {
+      const key = `${item.source}:${item.sourceId}`
+      if (seeds.some((s) => `${s.source}:${s.sourceId}` === key)) return
+      seeds.push(item)
+    }
+
+    if (roomId) {
+      const auth = resolvePlaylistCookie(req, res, 'netease', roomId)
+      if (!auth.authorized) return
+      neteaseCookie = auth.cookie
+
+      const room = roomRepo.get(roomId)
+      if (room) {
+        if (room.currentTrack) {
+          pushSeedUnique({
+            source: room.currentTrack.source,
+            sourceId: room.currentTrack.sourceId,
+            title: room.currentTrack.title,
+            artist: room.currentTrack.artist[0],
+          })
+        }
+        if (scope === 'recent') {
+          // 纳入房间全部已播历史（按播放时间倒序），不再截断为 3 首
+          const recentHistory = [...room.playedHistory].sort((a, b) => b.playedAt - a.playedAt)
+          for (const entry of recentHistory) {
+            excludeTracks.push({
+              source: entry.track.source,
+              sourceId: entry.track.sourceId,
+              title: entry.track.title,
+            })
+            pushSeedUnique({
+              source: entry.track.source,
+              sourceId: entry.track.sourceId,
+              title: entry.track.title,
+              artist: entry.track.artist[0],
+            })
+          }
+          // 若当前无播且历史为空，再从队列里取种子
+          if (seeds.length === 0) {
+            for (const qTrack of room.queue) {
+              pushSeedUnique({
+                source: qTrack.source,
+                sourceId: qTrack.sourceId,
+                title: qTrack.title,
+                artist: qTrack.artist[0],
+              })
+            }
+          }
+        }
+      }
+    }
+
+    // 若未传 roomId 或房间里尚未命中种子，回退使用显式 query 参数
+    if (seeds.length === 0 && source && sourceId) {
+      pushSeedUnique({ source, sourceId, title: title ?? sourceId, artist })
+    }
+
+    const allowedTargets = new Set<'netease' | 'tencent' | 'youtube'>(['netease', 'tencent', 'youtube'])
+    const parsedTargets = rawTargets
+      ? rawTargets
+          .split(',')
+          .map((t) => t.trim())
+          .filter((t): t is 'netease' | 'tencent' | 'youtube' =>
+            allowedTargets.has(t as 'netease' | 'tencent' | 'youtube'),
+          )
+      : undefined
+
+    try {
+      const result = await getSimilarTracks({
+        seeds,
+        targets: parsedTargets && parsedTargets.length > 0 ? parsedTargets : undefined,
+        excludeTracks,
+        neteaseCookie,
+        refresh,
+      })
+      res.json(result)
+    } catch (err) {
+      logger.error('Similar tracks upstream failed', err, { roomId, source, sourceId })
+      res.status(503).json({ error: '相似歌曲推荐暂时不可用，请稍后重试' })
+    }
+  }),
+)
 
 router.get(
   '/search',

@@ -19,7 +19,8 @@ export interface VirtualTrackListProps {
   isTrackAdded: (track: Track) => boolean
   onAddTrack: (track: Track) => void
   onInsertAfterCurrent?: (track: Track) => void
-  onArtistClick?: (artist: string) => void
+  onArtistClick?: (artist: string, track: Track) => void
+  showSourceBadge?: boolean
   emptyIcon?: React.ReactNode
   emptyMessage?: string
   error?: string | null
@@ -58,6 +59,7 @@ export const VirtualTrackList = forwardRef<VirtualTrackListRef, VirtualTrackList
     onAddTrack,
     onInsertAfterCurrent,
     onArtistClick,
+    showSourceBadge = false,
     emptyIcon,
     emptyMessage = '暂无内容',
     error,
@@ -183,6 +185,7 @@ export const VirtualTrackList = forwardRef<VirtualTrackListRef, VirtualTrackList
               onAdd={onAddTrack}
               onInsertAfterCurrent={onInsertAfterCurrent}
               onArtistClick={onArtistClick}
+              showSourceBadge={showSourceBadge}
               style={{
                 position: 'absolute',
                 top: 0,

@@ -13,6 +13,8 @@ declare module '@neteasecloudmusicapienhanced/api' {
     /** 添加时间戳防止缓存（原始类型定义中缺失） */
     timestamp?: number
     cookie?: string
+    /** 声明客户端 IP（香港服务器绕过网易云地域限制） */
+    realIP?: string
   }
 
   /** QR 登录 key 响应 */
@@ -96,6 +98,66 @@ declare module '@neteasecloudmusicapienhanced/api' {
     }>
     album(params: Record<string, unknown>): Promise<{
       body: {
+        code?: number
+        songs?: Record<string, unknown>[]
+        [key: string]: unknown
+      }
+    }>
+
+    /** 注册游客匿名 Cookie */
+    register_anonimous(params?: RequestBaseConfig): Promise<{
+      body?: { code?: number; cookie?: string; [key: string]: unknown }
+      cookie?: string | string[]
+    }>
+
+    /** 每日推荐歌曲（需要登录 Cookie） */
+    recommend_songs(params: RequestBaseConfig): Promise<{
+      body?: {
+        code?: number
+        data?: { dailySongs?: Record<string, unknown>[] }
+        [key: string]: unknown
+      }
+    }>
+
+    /** 私人漫游 / 私人 FM（需要登录 Cookie） */
+    personal_fm(params: RequestBaseConfig): Promise<{
+      body?: {
+        code?: number
+        data?: Record<string, unknown>[]
+        [key: string]: unknown
+      }
+    }>
+
+    /** 全部官方榜单摘要 */
+    toplist(params?: RequestBaseConfig): Promise<{
+      body?: {
+        code?: number
+        list?: Array<Record<string, unknown>>
+        [key: string]: unknown
+      }
+    }>
+
+    /** 推荐歌单（免登录） */
+    personalized(params?: { limit?: number } & RequestBaseConfig): Promise<{
+      body?: {
+        code?: number
+        result?: Array<Record<string, unknown>>
+        [key: string]: unknown
+      }
+    }>
+
+    /** 推荐新音乐（免登录） */
+    personalized_newsong(params?: { limit?: number } & RequestBaseConfig): Promise<{
+      body?: {
+        code?: number
+        result?: Array<Record<string, unknown>>
+        [key: string]: unknown
+      }
+    }>
+
+    /** 相似歌曲 */
+    simi_song(params: { id: string | number } & RequestBaseConfig): Promise<{
+      body?: {
         code?: number
         songs?: Record<string, unknown>[]
         [key: string]: unknown

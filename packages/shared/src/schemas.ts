@@ -273,8 +273,41 @@ export const chatMessageSchema = z.object({
 // ---------------------------------------------------------------------------
 
 const musicSourceSchema = z.enum(['netease', 'tencent', 'kugou', 'bilibili', 'bandcamp', 'youtube'])
+export const discoverSourceSchema = z.enum(['netease', 'tencent', 'kugou', 'youtube'])
+export const discoverFeedKindSchema = z.enum(['daily', 'fm', 'new', 'charts', 'playlists'])
 export const lyricSourceSchema = z.enum(['netease', 'tencent', 'kugou', 'lrclib'])
 const lyricQuerySourceSchema = z.enum(['netease', 'tencent', 'kugou', 'bilibili', 'bandcamp', 'youtube', 'lrclib'])
+
+export const discoverQuerySchema = z.object({
+  source: discoverSourceSchema,
+  kind: discoverFeedKindSchema,
+  roomId: z.string().min(1).max(10).optional(),
+  refresh: z
+    .enum(['true', 'false', '1', '0'])
+    .optional()
+    .transform((v) => v === 'true' || v === '1'),
+})
+
+export const similarScopeSchema = z.enum(['recent', 'current']).optional().default('recent')
+
+export const similarTracksQuerySchema = z
+  .object({
+    source: z.enum(['netease', 'tencent', 'kugou', 'bilibili', 'bandcamp', 'youtube', 'local']).optional(),
+    sourceId: z.string().min(1).max(200).optional(),
+    title: z.string().trim().max(300).optional(),
+    artist: z.string().trim().max(300).optional(),
+    roomId: z.string().min(1).max(10).optional(),
+    scope: similarScopeSchema,
+    /** 目标推荐平台（逗号分隔，如 netease,tencent,youtube；留空则全平台聚合） */
+    targets: z.string().trim().max(100).optional(),
+    refresh: z
+      .enum(['true', 'false', '1', '0'])
+      .optional()
+      .transform((v) => v === 'true' || v === '1'),
+  })
+  .refine((d) => Boolean(d.roomId || (d.source && d.sourceId)), {
+    message: 'roomId 或 source/sourceId 至少需要提供一个',
+  })
 
 export const searchQuerySchema = z.object({
   source: musicSourceSchema,

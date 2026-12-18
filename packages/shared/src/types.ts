@@ -382,6 +382,48 @@ export interface Playlist {
   description?: string
 }
 
+/** 支持「发现」推荐面板的在线音乐平台 */
+export type DiscoverSource = 'netease' | 'tencent' | 'kugou' | 'youtube'
+
+/** 发现面板的推荐频道类型 */
+export type DiscoverFeedKind = 'daily' | 'fm' | 'new' | 'charts' | 'playlists'
+
+/** 发现面板单个频道的统一响应结构 */
+export interface DiscoverFeedResult {
+  source: DiscoverSource
+  kind: DiscoverFeedKind
+  /** 该频道需要用户登录对应平台，且当前用户未登录 */
+  requiresLogin?: boolean
+  /** 单曲流频道返回的曲目列表（daily / fm / new） */
+  tracks: Track[]
+  /** 集合类频道返回的榜单或歌单列表（charts / playlists） */
+  playlists: Playlist[]
+  /** 频道说明文案（如「根据你的听歌口味每日更新」） */
+  subtitle?: string
+  /** 是否支持「换一批」刷新 */
+  refreshable?: boolean
+}
+
+/** 「听点类似的」种子范围：最近听过的多首 vs 仅当前在播 */
+export type SimilarScope = 'recent' | 'current'
+
+/** 「听点类似的」相似推荐响应结构 */
+export interface SimilarTracksResult {
+  /** 主来源平台（向后兼容） */
+  source: DiscoverSource
+  /** 本次实际产出结果的平台列表 */
+  sources: DiscoverSource[]
+  /** 主种子曲目标题 */
+  seedTitle: string
+  /** 本次参与计算代表种子标题列表 */
+  seedTitles: string[]
+  /** 本次纳入画像的总种子数（如房间全部已播曲目数） */
+  totalSeeds?: number
+  tracks: Track[]
+  /** 是否使用了跨平台同名桥接来扩充相似结果 */
+  crossSourceSeed?: boolean
+}
+
 /**
  * Queue delta sent via QUEUE_UPDATED — the client applies this incrementally
  * instead of replacing the entire queue array, saving bandwidth on large queues.

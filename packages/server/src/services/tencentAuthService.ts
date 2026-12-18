@@ -156,7 +156,7 @@ export function createTencentSign(requestData: unknown): string {
 // API 请求封装 (Tencent API)
 // ---------------------------------------------------------------------------
 
-interface TencentApiConfig {
+export interface TencentApiConfig {
   module: string
   method: string
   param?: Record<string, unknown>
@@ -165,7 +165,7 @@ interface TencentApiConfig {
 }
 
 /** 原始响应：保留上游 code，供调用方自行分类（成功 / 会话过期 / 其他）。 */
-interface TencentRawResponse<T> {
+export interface TencentRawResponse<T> {
   code: number | undefined
   data: T | undefined
 }
@@ -177,7 +177,7 @@ interface TencentRawResponse<T> {
  * 「凭证失效（1000/104400/104401）」与「其他上游错误（如 500003 风控）」。
  * 认证类判断必须走这条路径——把 code 误判成网络错误会让过期凭证被静默接受。
  */
-async function tencentApiRequestRaw<T = Record<string, unknown>>(
+export async function tencentApiRequestRaw<T = Record<string, unknown>>(
   reqConfig: TencentApiConfig,
 ): Promise<TencentRawResponse<T>> {
   const data = {
@@ -230,7 +230,7 @@ async function tencentApiRequestRaw<T = Record<string, unknown>>(
 /**
  * 向 musicu.fcg 接口发送带有底层加密签名的 POST 请求
  */
-async function tencentApiRequest<T = Record<string, unknown>>(reqConfig: TencentApiConfig): Promise<T> {
+export async function tencentApiRequest<T = Record<string, unknown>>(reqConfig: TencentApiConfig): Promise<T> {
   const raw = await tencentApiRequestRaw<T>(reqConfig)
 
   if (raw.code !== 0 && raw.code !== undefined) {

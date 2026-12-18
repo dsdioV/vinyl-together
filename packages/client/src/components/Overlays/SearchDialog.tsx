@@ -20,13 +20,14 @@ import { usePlatformAutoSwitch } from '@/hooks/usePlatformAutoSwitch'
 import { useSocketContext } from '@/providers/socketContext'
 import { EVENTS, parseExternalPlaylistUrl } from '@music-together/shared'
 import type { MusicSource, Track, Playlist } from '@music-together/shared'
-import { AlertCircle, Loader2, Music2, RefreshCw, Search, ListMusic, Hash } from 'lucide-react'
+import { AlertCircle, Compass, Loader2, Music2, RefreshCw, Search, ListMusic, Hash } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useEffect } from 'react'
 import { toast } from 'sonner'
 import { PlaylistDetail } from './Settings/PlaylistDetail'
 import { LocalAudioPanel } from './LocalAudioPanel'
 import { ExternalPlaylistImportPanel } from './ExternalPlaylistImportDialog'
+import { DiscoverPanel } from './DiscoverPanel'
 
 const EMPTY_QUEUE: Track[] = []
 
@@ -67,7 +68,7 @@ interface SearchDialogProps {
   initialSection?: SearchDialogSection
 }
 
-export type SearchDialogSection = 'online' | 'external' | 'local'
+export type SearchDialogSection = 'online' | 'discover' | 'external' | 'local'
 
 export function SearchDialog({
   open,
@@ -98,6 +99,7 @@ export function SearchDialog({
   const [showIdInput, setShowIdInput] = useState(false)
   const [idInput, setIdInput] = useState('')
   const [idLoading, setIdLoading] = useState(false)
+  const [discoverMounted, setDiscoverMounted] = useState(false)
   const [externalMounted, setExternalMounted] = useState(false)
   const [externalInitialUrl, setExternalInitialUrl] = useState('')
   // 其它平台歌单「去搜索」发起的单曲搜索：等 source / searchType 状态落地后只执行一次
@@ -206,8 +208,9 @@ export function SearchDialog({
     if (!open || !initialSection) return
     const frameId = requestAnimationFrame(() => {
       setSection(initialSection)
+      if (initialSection === 'discover') setDiscoverMounted(true)
       if (initialSection === 'external') setExternalMounted(true)
-      if (initialSection !== 'online') setSelectedAlbum(null)
+      if (initialSection !== 'online' && initialSection !== 'discover') setSelectedAlbum(null)
     })
     return () => cancelAnimationFrame(frameId)
   }, [initialSection, open])
@@ -218,6 +221,7 @@ export function SearchDialog({
     setPrevOpen(open)
     if (!open) {
       setSelectedAlbum(null)
+      setDiscoverMounted(false)
       setExternalMounted(false)
       setExternalInitialUrl('')
     }
@@ -299,6 +303,14 @@ export function SearchDialog({
     setSelectedAlbum({ playlist: album, source, type })
     fetchPlaylistTracks(source, album.id, album.trackCount, type)
   }
+
+  const handleSelectDiscoverPlaylist = useCallback(
+    (playlist: Playlist, plSource: MusicSource) => {
+      setSelectedAlbum({ playlist, source: plSource, type: 'playlist' })
+      fetchPlaylistTracks(plSource, playlist.id, playlist.trackCount || undefined, 'playlist')
+    },
+    [fetchPlaylistTracks],
+  )
 
   const handleIdLookup = async () => {
     const trimmed = idInput.trim()
@@ -394,13 +406,17 @@ export function SearchDialog({
                 onValueChange={(value) => {
                   const next = value as SearchDialogSection
                   setSection(next)
+                  if (next === 'discover') setDiscoverMounted(true)
                   if (next === 'external') setExternalMounted(true)
-                  if (next !== 'online') setSelectedAlbum(null)
+                  if (next !== 'online' && next !== 'discover') setSelectedAlbum(null)
                 }}
               >
                 <TabsList className="group-data-[orientation=horizontal]/tabs:h-8 bg-muted/60">
                   <TabsTrigger value="online" className="flex-none px-2.5 text-xs">
                     在线音乐
+                  </TabsTrigger>
+                  <TabsTrigger value="discover" className="flex-none px-2.5 text-xs">
+                    发现
                   </TabsTrigger>
                   <TabsTrigger value="external" className="flex-none px-2.5 text-xs">
                     其它平台歌单
@@ -415,7 +431,27 @@ export function SearchDialog({
         </ResponsiveDialogHeader>
 
         <ResponsiveDialogBody className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
-          {externalMounted && !selectedAlbum && (
+          {open && (discoverMounted || section === 'discover') && (
+            <div
+              className={cn(
+                'min-h-0 flex-1 flex-col overflow-hidden',
+                section === 'discover' && !selectedAlbum ? 'flex' : 'hidden',
+              )}
+            >
+              <DiscoverPanel
+                active={open && section === 'discover' && !selectedAlbum}
+                isTrackAdded={isTrackAdded}
+                onAddTrack={handleAdd}
+                onInsertAfterCurrent={handleInsertAfterCurrent}
+                onAddBatch={handleAddBatch}
+                onSelectPlaylist={handleSelectDiscoverPlaylist}
+                onArtistClick={handleExternalSearchTrack}
+                onCloseDialog={() => onOpenChange(false)}
+              />
+            </div>
+          )}
+
+          {open && (externalMounted || section === 'external') && !selectedAlbum && (
             <div className={cn('min-h-0 flex-1 flex-col overflow-hidden', section === 'external' ? 'flex' : 'hidden')}>
               <ExternalPlaylistImportPanel
                 active={open}
@@ -700,9 +736,22 @@ export function SearchDialog({
                   )
                 ) : (
                   <div className="min-h-0 flex-1 overflow-y-auto rounded-md border">
-                    <div className="flex h-48 flex-col items-center justify-center gap-2 text-muted-foreground">
+                    <div className="flex h-48 flex-col items-center justify-center gap-3 text-muted-foreground">
                       <Music2 className="h-8 w-8" />
                       <span className="text-sm">输入关键词开始搜索</span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="gap-1.5 text-xs"
+                        onClick={() => {
+                          setDiscoverMounted(true)
+                          setSection('discover')
+                        }}
+                      >
+                        <Compass className="h-3.5 w-3.5" />
+                        不知道听什么？去「发现」逛逛
+                      </Button>
                     </div>
                   </div>
                 )}

@@ -315,6 +315,153 @@ export async function resolveCollectionTracks(
   }
 }
 
+export interface YouTubeCollectionEntry {
+  id: string
+  title: string
+  cover: string
+  subtitle: string
+  kind: 'playlist' | 'album'
+}
+
+function readNodeText(value: unknown): string {
+  if (typeof value === 'string') return value.trim()
+  if (value && typeof value === 'object') {
+    const obj = value as { text?: unknown; toString?: () => string }
+    if (typeof obj.text === 'string') return obj.text.trim()
+    if (typeof obj.toString === 'function') {
+      const s = obj.toString()
+      if (s && s !== '[object Object]') return s.trim()
+    }
+  }
+  return ''
+}
+
+function pickThumbFromAny(item: unknown): string {
+  const obj = item as {
+    thumbnail?:
+      | Array<{ url?: string; width?: number }>
+      | { contents?: Array<{ url?: string; width?: number }>; url?: string }
+  } | null
+  if (Array.isArray(obj?.thumbnail) && obj.thumbnail.length > 0) {
+    let best = obj.thumbnail[0]
+    for (const cand of obj.thumbnail) {
+      if ((cand?.width ?? 0) > (best?.width ?? 0)) best = cand
+    }
+    if (best?.url) return upscaleThumb(best.url)
+  }
+  return pickThumb(item)
+}
+
+/**
+ * 抓取 YouTube Music 首页与探索页的精选曲目与歌单（完全匿名，无需 Cookie）。
+ */
+export async function getDiscoverFeed(): Promise<{
+  tracks: YouTubeEntry[]
+  playlists: YouTubeCollectionEntry[]
+}> {
+  const yt = await getInnertube()
+  const [homeRes, exploreRes] = await Promise.allSettled([yt.music.getHomeFeed(), yt.music.getExplore()])
+
+  const sections: unknown[] = []
+  if (homeRes.status === 'fulfilled' && Array.isArray(homeRes.value?.sections)) {
+    sections.push(...homeRes.value.sections)
+  }
+  if (exploreRes.status === 'fulfilled' && Array.isArray(exploreRes.value?.sections)) {
+    sections.push(...exploreRes.value.sections)
+  }
+
+  const tracks: YouTubeEntry[] = []
+  const playlists: YouTubeCollectionEntry[] = []
+  const seenTracks = new Set<string>()
+  const seenPlaylists = new Set<string>()
+
+  for (const rawSection of sections) {
+    const section = rawSection as { contents?: unknown[] } | null
+    if (!Array.isArray(section?.contents)) continue
+
+    for (const rawItem of section.contents) {
+      const item = rawItem as Record<string, unknown> | null
+      if (!item) continue
+
+      const itemType = typeof item.item_type === 'string' ? item.item_type : ''
+      const title = readNodeText(item.title)
+      const id = typeof item.id === 'string' ? item.id : ''
+      if (!id || !title) continue
+
+      if (itemType === 'song' || itemType === 'video') {
+        if (seenTracks.has(id) || tracks.length >= 40) continue
+        seenTracks.add(id)
+        const subtitle = readNodeText(item.subtitle)
+        const artists = toArtists(item, subtitle ? subtitle.split('•')[0]?.trim() : undefined)
+        tracks.push({
+          videoId: id,
+          title,
+          artists,
+          album: (item.album as { name?: string } | undefined)?.name ?? '',
+          duration: toSeconds(item.duration),
+          cover: pickThumbFromAny(item),
+          kind: 'music',
+        })
+      } else if (itemType === 'playlist' || itemType === 'album') {
+        // MusicTwoRowItem 歌单 ID 可能是 PL... / RDCLAK... / VL...，getPlaylist 支持去 VL 前缀或原样传
+        const browseId =
+          typeof (item.endpoint as { payload?: { browseId?: string } } | undefined)?.payload?.browseId === 'string'
+            ? (item.endpoint as { payload: { browseId: string } }).payload.browseId
+            : id
+        const normalizedId = browseId || id
+        if (!normalizedId || seenPlaylists.has(normalizedId) || playlists.length >= 24) continue
+        seenPlaylists.add(normalizedId)
+        playlists.push({
+          id: normalizedId,
+          title,
+          cover: pickThumbFromAny(item),
+          subtitle: readNodeText(item.subtitle),
+          kind: itemType === 'album' ? 'album' : 'playlist',
+        })
+      }
+    }
+  }
+
+  return { tracks, playlists }
+}
+
+/**
+ * 基于单曲 videoId 获取 YouTube Music 自动电台 / 接下来播放（Up Next）推荐列表。
+ */
+export async function getUpNextTracks(videoId: string, limit = 15): Promise<YouTubeEntry[]> {
+  const yt = await getInnertube()
+  const panel = await yt.music.getUpNext(videoId, true)
+  const rawItems = Array.isArray(panel?.contents) ? panel.contents : []
+  const out: YouTubeEntry[] = []
+  const seen = new Set<string>([videoId])
+
+  for (const raw of rawItems) {
+    if (out.length >= limit) break
+    const node = raw as unknown as Record<string, unknown> | null
+    if (!node) continue
+    // PlaylistPanelVideoWrapper 把实际曲目包在 primary 下
+    const video = (node.primary && typeof node.primary === 'object' ? node.primary : node) as Record<string, unknown>
+    const id = typeof video.video_id === 'string' ? video.video_id : ''
+    const title = readNodeText(video.title)
+    if (!id || !title || seen.has(id)) continue
+    seen.add(id)
+
+    const authorStr = typeof video.author === 'string' ? video.author.trim() : ''
+    const artists = toArtists(video, authorStr || undefined)
+    out.push({
+      videoId: id,
+      title,
+      artists,
+      album: (video.album as { name?: string } | undefined)?.name ?? '',
+      duration: toSeconds(video.duration),
+      cover: pickThumbFromAny(video),
+      kind: 'music',
+    })
+  }
+
+  return out
+}
+
 /**
  * 取单条视频的完整元数据（补全搜索结果里缺失的专辑/歌手/时长）。
  * 失败返回 null，调用方应降级为已有的基础信息而不是报错。

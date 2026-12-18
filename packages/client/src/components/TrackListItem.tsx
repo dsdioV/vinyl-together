@@ -1,6 +1,7 @@
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { formatDuration } from '@/lib/format'
+import { PLATFORM_ACTIVE, PLATFORM_SHORT_LABELS, PLATFORM_TEXT } from '@/lib/platform'
 import { cn, getSourceUrl, getTrackCoverUrl } from '@/lib/utils'
 import type { Track } from '@music-together/shared'
 import { ArrowUpToLine, Check, ExternalLink, Music2, Plus, X } from 'lucide-react'
@@ -12,7 +13,9 @@ export interface TrackListItemProps {
   isAdded: boolean
   onAdd: (track: Track) => void
   onInsertAfterCurrent?: (track: Track) => void
-  onArtistClick?: (artist: string) => void
+  onArtistClick?: (artist: string, track: Track) => void
+  /** 在跨平台混合列表（如「听点类似的」）中显示来源平台小标签 */
+  showSourceBadge?: boolean
   /** When provided, shows a remove button instead of add/insert buttons */
   onRemove?: (track: Track) => void
   style?: React.CSSProperties
@@ -26,6 +29,7 @@ export const TrackListItem = memo(function TrackListItem({
   onAdd,
   onInsertAfterCurrent,
   onArtistClick,
+  showSourceBadge = false,
   onRemove,
   style,
   className,
@@ -54,6 +58,17 @@ export const TrackListItem = memo(function TrackListItem({
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-1.5 truncate text-sm font-medium">
           <span className="truncate">{track.title}</span>
+          {showSourceBadge && track.source !== 'local' && (
+            <span
+              className={cn(
+                'inline-flex shrink-0 items-center rounded px-1 py-0.5 text-[10px] font-medium leading-none',
+                PLATFORM_ACTIVE[track.source],
+                PLATFORM_TEXT[track.source],
+              )}
+            >
+              {PLATFORM_SHORT_LABELS[track.source]}
+            </span>
+          )}
           {track.vip && (
             <span className="inline-flex shrink-0 items-center rounded px-1 py-0.5 text-[10px] font-bold leading-none text-amber-500 ring-1 ring-amber-500/30 bg-amber-500/10">
               VIP
@@ -70,7 +85,7 @@ export const TrackListItem = memo(function TrackListItem({
                     className="hover:text-foreground hover:underline"
                     onClick={(e) => {
                       e.stopPropagation()
-                      onArtistClick(a)
+                      onArtistClick(a, track)
                     }}
                   >
                     {a}

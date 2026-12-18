@@ -681,7 +681,7 @@ interface TencentFileType {
 const TENCENT_VIP_ICON_BIT = 1 << 1
 
 /** 按 QQ 音乐的 action/pay 段判断单曲是否需要 VIP 才能播放。 */
-function tencentSongNeedsVip(song: { pay?: TencentPayInfo; action?: TencentActionInfo }): boolean {
+export function tencentSongNeedsVip(song: { pay?: TencentPayInfo; action?: TencentActionInfo }): boolean {
   const icons = song.action?.icons
   if (typeof icons === 'number' && (icons & TENCENT_VIP_ICON_BIT) !== 0) return true
   return song.pay?.pay_play === 1
@@ -3533,7 +3533,8 @@ export class MusicProvider {
     if (source === 'bilibili') return { ids: [], total: 0 }
     // YouTube：专辑用 getAlbum、播放列表用 getPlaylist 一次性展开并注册
     if (source === 'youtube') {
-      const entries = await youtube.resolveCollectionTracks(playlistId, type === 'album' ? 'album' : 'playlist')
+      const resolvedKind = type === 'album' || playlistId.startsWith('MPREb_') ? 'album' : 'playlist'
+      const entries = await youtube.resolveCollectionTracks(playlistId, resolvedKind)
       const tracks: Track[] = entries.map((e) => ({
         id: nanoid(),
         title: e.title,
@@ -3567,9 +3568,11 @@ export class MusicProvider {
       return this.fetchNeteasePlaylist(playlistId, cacheKey, cookie, maxTracks)
     }
 
-    // Kugou: try native API (works with global_collection_id from user playlists)
-    // Falls back to Meting for public playlists / special IDs
+    // Kugou: 发现页官方榜单使用 `rank:<rankid>` 虚拟 ID
     if (source === 'kugou') {
+      if (playlistId.startsWith('rank:')) {
+        return this.fetchKugouRank(playlistId.slice('rank:'.length), cacheKey, maxTracks)
+      }
       if (type === 'album') {
         return this.fetchMetingPlaylist(source, playlistId, cacheKey, type, maxTracks)
       }
@@ -3578,8 +3581,11 @@ export class MusicProvider {
       logger.info(`Kugou native API returned empty for ${playlistId}, falling back to Meting`)
     }
 
-    // Tencent: use new native API (supports fav & custom lists)
+    // Tencent: 发现页官方榜单使用 `toplist:<topId>` 虚拟 ID
     if (source === 'tencent') {
+      if (playlistId.startsWith('toplist:')) {
+        return this.fetchTencentToplist(playlistId.slice('toplist:'.length), cacheKey, maxTracks)
+      }
       if (type === 'album') {
         return this.fetchMetingPlaylist(source, playlistId, cacheKey, type, maxTracks)
       }
@@ -3870,6 +3876,101 @@ export class MusicProvider {
     } catch (err) {
       if (err instanceof PlaylistSearchLimitError || err instanceof PlaylistPaginationError) throw err
       logger.error(`Tencent playlist fetch failed: ${playlistId}`, err)
+      return { ids: [], total: 0 }
+    }
+  }
+
+  /** 获取 QQ 音乐官方榜单曲目（发现页 `toplist:<topId>` 虚拟歌单）。 */
+  private async fetchTencentToplist(
+    rawTopId: string,
+    cacheKey: string,
+    maxTracks?: number,
+  ): Promise<{ ids: string[]; total: number }> {
+    const topId = Number(rawTopId)
+    if (!Number.isInteger(topId) || topId <= 0) return { ids: [], total: 0 }
+
+    try {
+      const data = await tencentAuth.tencentApiRequest<{ songInfoList?: Record<string, unknown>[] }>({
+        module: 'musicToplist.ToplistInfoServer',
+        method: 'GetDetail',
+        param: { topId, offset: 0, num: 100, period: '' },
+      })
+      const songs = Array.isArray(data?.songInfoList) ? data.songInfoList : []
+      if (songs.length === 0) return { ids: [], total: 0 }
+      if (maxTracks !== undefined && songs.length > maxTracks) {
+        throw new PlaylistSearchLimitError(songs.length)
+      }
+
+      const tracks = songs.map((song) => {
+        const track = this.rawToTrack(song, 'tencent')
+        if (!track.cover && track.picId) {
+          track.cover = `https://y.gtimg.cn/music/photo_new/T002R300x300M000${track.picId}.jpg`
+        }
+        return track
+      })
+      for (const t of tracks) this.enrichFromRegistry(t)
+      this.registerTracks(tracks)
+
+      const ids = tracks.map((t) => t.sourceId)
+      this.playlistIndex.set(cacheKey, { source: 'tencent', ids })
+      logger.info(`Tencent toplist ${topId}: ${ids.length} tracks`)
+      return { ids, total: ids.length }
+    } catch (err) {
+      if (err instanceof PlaylistSearchLimitError) throw err
+      logger.error(`Tencent toplist fetch failed: ${topId}`, err)
+      return { ids: [], total: 0 }
+    }
+  }
+
+  /** 获取酷狗官方榜单曲目（发现页 `rank:<rankId>` 虚拟歌单）。 */
+  private async fetchKugouRank(
+    rawRankId: string,
+    cacheKey: string,
+    maxTracks?: number,
+  ): Promise<{ ids: string[]; total: number }> {
+    const rankId = Number(rawRankId)
+    if (!Number.isInteger(rankId) || rankId <= 0) return { ids: [], total: 0 }
+
+    try {
+      const url = `http://mobilecdnbj.kugou.com/api/v3/rank/song?version=9108&ranktype=1&plat=0&pagesize=100&area_code=1&page=1&rankid=${rankId}&with_res_tag=0`
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(API_TIMEOUT_MS),
+      })
+      if (!res.ok) return { ids: [], total: 0 }
+      const body = (await res.json()) as { data?: { info?: Record<string, unknown>[] } }
+      const songs = Array.isArray(body?.data?.info) ? body.data.info : []
+      if (songs.length === 0) return { ids: [], total: 0 }
+      if (maxTracks !== undefined && songs.length > maxTracks) {
+        throw new PlaylistSearchLimitError(songs.length)
+      }
+
+      const tracks: Track[] = []
+      for (const song of songs) {
+        const track = this.kugouSongToTrack(song)
+        if (!track) continue
+        const rawCover = String(
+          song.album_sizable_cover ||
+            (song.trans_param as Record<string, unknown> | undefined)?.union_cover ||
+            '',
+        )
+        if (rawCover) {
+          track.cover = rawCover.replace(/\{size\}/g, '400').replace(/^http:\/\//i, 'https://')
+        }
+        tracks.push(track)
+      }
+      if (tracks.length === 0) return { ids: [], total: 0 }
+
+      for (const t of tracks) this.enrichFromRegistry(t)
+      this.registerTracks(tracks)
+
+      const ids = tracks.map((t) => t.sourceId)
+      this.playlistIndex.set(cacheKey, { source: 'kugou', ids })
+      logger.info(`Kugou rank ${rankId}: ${ids.length} tracks`)
+      return { ids, total: ids.length }
+    } catch (err) {
+      if (err instanceof PlaylistSearchLimitError) throw err
+      logger.error(`Kugou rank fetch failed: ${rankId}`, err)
       return { ids: [], total: 0 }
     }
   }

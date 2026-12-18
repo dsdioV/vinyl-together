@@ -1,3 +1,4 @@
+import { RandomAddButton } from '@/components/RandomAddButton'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { VirtualTrackList } from '@/components/VirtualTrackList'
@@ -213,6 +214,20 @@ export function PlaylistDetail({
     toast.success(`开始添加 ${addAllTracks.length} 首到${addAllTargetLabel ?? '队列'}`)
   }, [addAllTracks, onAddAll, playlist?.name, addAllTargetLabel])
 
+  const handleRandomAdd = useCallback(
+    (picked: Track[]) => {
+      if (picked.length === 0) return
+      onAddAll(picked, playlist?.name)
+      setAddedIds((prev) => {
+        const next = new Set(prev)
+        for (const t of picked) next.add(trackKey(t))
+        return next
+      })
+      toast.success(`已随机添加 ${picked.length} 首到${addAllTargetLabel ?? '队列'}`)
+    },
+    [onAddAll, playlist?.name, addAllTargetLabel],
+  )
+
   const handleAddToDefault = useCallback(() => {
     if (!onAddToDefault) return
     if (defaultAddTracks.length === 0) return
@@ -262,7 +277,7 @@ export function PlaylistDetail({
       )}
 
       {/* Row 2: Info + Action */}
-      <div className="flex shrink-0 items-center justify-between gap-3 py-1">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 py-1">
         <p className="text-muted-foreground text-xs">
           {displayLoading
             ? '加载中…'
@@ -274,25 +289,30 @@ export function PlaylistDetail({
                 ? '加载失败'
                 : `${total} 首${tracks.length < total ? `（已加载 ${tracks.length}）` : ''}${playlist?.creator ? ` · ${playlist.creator}` : ''}`}
         </p>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {onAddToDefault && (
             <Button
               variant="outline"
               size="sm"
               onClick={handleAddToDefault}
               disabled={displayLoading || defaultAddTracks.length === 0}
-              className="shrink-0 gap-1"
+              className="h-8 shrink-0 gap-1 text-xs"
             >
               <Library className="h-3.5 w-3.5" />
               加入默认列表
             </Button>
           )}
+          <RandomAddButton
+            candidates={addAllTracks}
+            disabled={displayLoading || addAllTracks.length === 0}
+            onPick={handleRandomAdd}
+          />
           <Button
             variant="outline"
             size="sm"
             onClick={handleAddAll}
             disabled={displayLoading || addAllTracks.length === 0}
-            className="shrink-0 gap-1"
+            className="h-8 shrink-0 gap-1 text-xs"
           >
             <ListPlus className="h-3.5 w-3.5" />
             {addAllLabel}
