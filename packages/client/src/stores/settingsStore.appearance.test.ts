@@ -127,6 +127,7 @@ describe('settingsStore appearance', () => {
     const pngFile = new File([new Uint8Array([137, 80, 78, 71])], 'bg.png', { type: 'image/png' })
     const result = await store.getState().uploadBgImage(pngFile)
     expect(result.persisted).toBe(false)
+    expect(result.applied).toBe(true)
 
     const state = store.getState()
     expect(state.bgImageSource).toBe('upload')

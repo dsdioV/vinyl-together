@@ -330,7 +330,9 @@ function ImageSettings() {
     }
     setUploading(true)
     try {
-      const { persisted } = await uploadBgImage(file)
+      const { persisted, applied } = await uploadBgImage(file)
+      // 等待期间被移除 / 重置 / 切换，过期上传不应再弹出成功提示
+      if (!applied) return
       setUrlError(null)
       toast.success(persisted ? '背景图片已应用并保存到本地' : '背景图片已应用（浏览器未允许本地保存，仅本次会话有效）')
     } catch (error) {

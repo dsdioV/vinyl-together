@@ -44,8 +44,12 @@ interface BackgroundImageActions {
   bgImageLoaded: boolean
   /** 应用远程图片地址；返回是否通过校验 */
   setBgImageUrl: (url: string) => Promise<boolean>
-  /** 读取并应用上传的图片；返回是否成功写入 IndexedDB（失败时仍在本会话生效） */
-  uploadBgImage: (file: File) => Promise<{ persisted: boolean }>
+  /**
+   * 读取并应用上传的图片。
+   * persisted 表示是否成功写入 IndexedDB（失败时仍在本会话生效）；
+   * applied 为 false 表示等待期间被清除、切换或更新的操作取代，已丢弃结果。
+   */
+  uploadBgImage: (file: File) => Promise<{ persisted: boolean; applied: boolean }>
   /** 启动时从 IndexedDB 恢复上传图片 */
   loadBgImageUpload: () => Promise<void>
   /** 移除自定义背景图片（上传与链接一并清除） */
@@ -125,6 +129,20 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
     set({ backgroundColor: normalized })
   }
 
+  // 背景图片变更序号：每次上传/设链接/清除/启动恢复都递增。
+  // 任何 await 之后若序号已变化，说明有更新的操作，过期结果必须直接丢弃。
+  let bgImageOpSeq = 0
+  // IndexedDB 写入/删除按调用顺序串行执行，保证最终落盘结果属于最后一次操作。
+  let bgImageWriteChain: Promise<void> = Promise.resolve()
+  function enqueueBgImageWrite<T>(task: () => Promise<T>): Promise<T> {
+    const result = bgImageWriteChain.then(task, task)
+    bgImageWriteChain = result.then(
+      () => undefined,
+      () => undefined,
+    )
+    return result
+  }
+
   return {
     // 主题与背景
     ...resettable('theme', storage.getTheme, storage.setTheme),
@@ -161,28 +179,45 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
     setBgImageUrl: async (rawUrl) => {
       const normalized = normalizeBackgroundImageUrl(rawUrl)
       if (!normalized) return false
+      ++bgImageOpSeq
       storage.setBackgroundImageUrl(normalized)
       storage.setBackgroundImageSource('url')
       set({ bgImageSource: 'url', bgImageUrl: normalized, bgImageData: '' })
-      await deleteBackgroundImage()
+      await enqueueBgImageWrite(deleteBackgroundImage)
       return true
     },
     uploadBgImage: async (file) => {
       const validationError = validateBackgroundImageFile(file)
       if (validationError) throw new Error(validationError)
-      const dataUrl = await readFileAsDataUrl(file)
-      const persisted = await saveBackgroundImage(dataUrl)
+      const opSeq = ++bgImageOpSeq
+      let dataUrl: string
+      try {
+        dataUrl = await readFileAsDataUrl(file)
+      } catch (error) {
+        if (opSeq !== bgImageOpSeq) return { persisted: false, applied: false }
+        throw error
+      }
+      if (opSeq !== bgImageOpSeq) return { persisted: false, applied: false }
+
       storage.setBackgroundImageUrl('')
       storage.setBackgroundImageSource('upload')
       set({ bgImageSource: 'upload', bgImageData: dataUrl, bgImageUrl: '' })
-      return { persisted }
+      const persisted = await enqueueBgImageWrite(async () => {
+        // 排队期间被清除、切换或新上传取代时，不再把过期图片写入 IndexedDB
+        if (opSeq !== bgImageOpSeq) return false
+        return saveBackgroundImage(dataUrl)
+      })
+      const applied = opSeq === bgImageOpSeq
+      return { persisted: persisted && applied, applied }
     },
     loadBgImageUpload: async () => {
       if (get().bgImageLoaded) return
       set({ bgImageLoaded: true })
       if (get().bgImageSource !== 'upload') return
+      const opSeq = ++bgImageOpSeq
       const data = await loadBackgroundImage()
-      if (get().bgImageSource !== 'upload') return
+      // 恢复期间用户已上传 / 切换 / 清除时，旧数据不能覆盖最新操作
+      if (opSeq !== bgImageOpSeq || get().bgImageSource !== 'upload') return
       if (data) {
         set({ bgImageData: data })
       } else {
@@ -191,10 +226,11 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
       }
     },
     clearBgImage: async () => {
+      ++bgImageOpSeq
       storage.setBackgroundImageUrl('')
       storage.setBackgroundImageSource('none')
       set({ bgImageSource: 'none', bgImageUrl: '', bgImageData: '' })
-      await deleteBackgroundImage()
+      await enqueueBgImageWrite(deleteBackgroundImage)
     },
     resetAppearance: async () => {
       const s = get()

@@ -2,6 +2,7 @@ import { useAlbumCoverUrl } from '@/hooks/useAlbumCoverUrl'
 import { getActiveBackgroundImage, getGradientMeta, toCssBackgroundImage } from '@/lib/appearance'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { BackgroundRender } from '@applemusic-like-lyrics/react'
+import { useMemo } from 'react'
 
 const FULL_SIZE_STYLE = { width: '100%', height: '100%' } as const
 
@@ -28,6 +29,8 @@ export function BackgroundLayer({ variant }: BackgroundLayerProps) {
   const bgFlowSpeed = useSettingsStore((s) => s.bgFlowSpeed)
   const bgRenderScale = useSettingsStore((s) => s.bgRenderScale)
   const coverUrl = useAlbumCoverUrl()
+  // 上传图片可能是数 MB 的 data URL；只在图片变化时转义一次，拖动模糊/遮罩不应重复处理
+  const imageCss = useMemo(() => (image ? toCssBackgroundImage(image) : undefined), [image])
 
   const baseClass = 'pointer-events-none absolute inset-0 z-0 select-none overflow-hidden'
   const gradient = getGradientMeta(gradientId)
@@ -48,7 +51,7 @@ export function BackgroundLayer({ variant }: BackgroundLayerProps) {
             <div
               className="absolute -inset-10 scale-[1.03] bg-cover bg-center bg-no-repeat"
               style={{
-                backgroundImage: toCssBackgroundImage(image),
+                backgroundImage: imageCss,
                 filter: `blur(${blur}px)`,
               }}
             />
@@ -100,7 +103,7 @@ export function BackgroundLayer({ variant }: BackgroundLayerProps) {
         <div
           className="absolute -inset-10 bg-cover bg-center bg-no-repeat"
           style={{
-            backgroundImage: toCssBackgroundImage(image),
+            backgroundImage: imageCss,
             filter: `blur(${blur}px)`,
           }}
         />

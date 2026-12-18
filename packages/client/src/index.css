@@ -58,6 +58,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-solid: var(--destructive-solid);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -98,6 +99,7 @@
   --accent: oklch(0.35 0.008 265);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
+  --destructive-solid: oklch(0.52 0.19 25);
   --destructive-foreground: oklch(0.985 0 0);
   --border: oklch(1 0 0 / 12%);
   --input: oklch(1 0 0 / 18%);
@@ -243,6 +245,7 @@
   --accent: oklch(0.9 0.045 350);
   --accent-foreground: oklch(0.28 0.05 350);
   --destructive: oklch(0.58 0.22 25);
+  --destructive-solid: oklch(0.58 0.22 25);
   --destructive-foreground: oklch(0.985 0 0);
   --border: oklch(0.45 0.06 350 / 16%);
   --input: oklch(0.45 0.06 350 / 26%);
@@ -267,6 +270,7 @@
   --accent: oklch(0.9 0.03 240);
   --accent-foreground: oklch(0.28 0.04 250);
   --destructive: oklch(0.58 0.22 25);
+  --destructive-solid: oklch(0.58 0.22 25);
   --destructive-foreground: oklch(0.985 0 0);
   --border: oklch(0.42 0.05 250 / 16%);
   --input: oklch(0.42 0.05 250 / 25%);
@@ -291,6 +295,7 @@
   --accent: oklch(0.9 0.045 122);
   --accent-foreground: oklch(0.28 0.04 135);
   --destructive: oklch(0.58 0.22 25);
+  --destructive-solid: oklch(0.58 0.22 25);
   --destructive-foreground: oklch(0.985 0 0);
   --border: oklch(0.42 0.05 135 / 16%);
   --input: oklch(0.42 0.05 135 / 25%);
@@ -419,8 +424,17 @@
 
 /* ===== AMLL Lyric Player overrides ===== */
 .amll-container {
+  /* AMLL core reads its own vars and hardcodes mix-blend-mode: plus-lighter;
+     feed it the stage foreground so light stages get dark, readable lyrics. */
+  --amll-lp-color: var(--stage-foreground, var(--foreground));
+  --amll-lp-hover-bg-color: color-mix(in oklab, var(--stage-foreground, var(--foreground)) 10%, transparent);
   color: var(--stage-foreground, var(--foreground));
   opacity: 0.9;
+}
+
+/* plus-lighter adds colors; on a light stage dark lyrics would wash out to white */
+.stage-surface[data-stage-tone='dark'] .amll-lyric-player {
+  mix-blend-mode: normal;
 }
 
 /* 翻译歌词子行（lyricSubLine 中第一个） */
